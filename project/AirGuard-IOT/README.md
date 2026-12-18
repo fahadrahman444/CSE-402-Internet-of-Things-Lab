@@ -26,9 +26,10 @@
 
 ---
 
-## 📄 Official Project Proposal Document
+## 📄 Official Project Documents
 
-* **Proposal PDF:** [AirGuard_IoT_Project_Proposal.pdf](AirGuard_IoT_Project_Proposal.pdf) *(Formatted according to official UITS academic standards)*
+* **Final Lab Report & Skill Mapping (PDF):** [docs/AirGuard_IoT_Final_Lab_Report_Autumn_2026.pdf](docs/AirGuard_IoT_Final_Lab_Report_Autumn_2026.pdf)
+* **Project Proposal (PDF):** [docs/AirGuard_IoT_Project_Proposal.pdf](docs/AirGuard_IoT_Project_Proposal.pdf) *(Formatted according to official UITS academic standards)*
 * **Markdown Proposal:** [docs/project_proposal.md](docs/project_proposal.md)
 
 ---
@@ -119,36 +120,43 @@ flowchart TD
 
 ## 4. Repository Structure
 
-```
+```text
 AirGuard-IOT/
-├── AirGuard_IoT_Project_Proposal.pdf  # Official submission PDF (A4 UITS theme)
 ├── docs/
-│   ├── AirGuard_IoT_Project_Proposal.pdf
-│   ├── project_proposal.md            # Markdown proposal with academic metadata
+│   ├── AirGuard_IoT_Final_Lab_Report_Autumn_2026.pdf  # Final lab report & CSE402 skill mapping PDF
+│   ├── AirGuard_IoT_Project_Proposal.pdf              # Official UITS proposal PDF
+│   ├── project_proposal.md                            # Markdown proposal with academic metadata
 │   └── assets/
-│       └── uits_logo.png              # Official UITS university crest
+│       └── uits_logo.png                              # Official UITS university crest
 ├── hardware/
-│   ├── pinout.md                      # Arduino Mega + ESP32-S3 pin mapping, voltage divider & schematics
-│   └── bill_of_materials.md           # Complete components list, models & specifications
+│   ├── pinout.md                                      # Arduino Mega + ESP32-S3 pin mapping & schematics
+│   └── bill_of_materials.md                           # Complete components list, models & specifications
 ├── firmware/
-│   ├── README.md                      # Comprehensive firmware guide, protocols, and flashing instructions
+│   ├── README.md                                      # Firmware guide, protocols, and flashing instructions
 │   ├── arduino_mega_airguard/
-│   │   └── arduino_mega_airguard.ino  # Arduino Mega 2560 sensor acquisition sketch
+│   │   └── arduino_mega_airguard.ino                  # Arduino Mega 2560 sensor acquisition sketch
 │   ├── esp32_uart_airguard/
-│   │   └── esp32_uart_airguard.ino    # ESP32-S3 UART bridge, MQTT streamer & Supabase client
+│   │   └── esp32_uart_airguard.ino                    # ESP32-S3 UART bridge, MQTT streamer & Supabase client
 │   └── esp32_airguard/
-│       └── esp32_airguard.ino         # Standalone direct ESP32-S3 firmware
+│       └── esp32_airguard.ino                         # Standalone direct ESP32-S3 firmware
+├── references/
+│   ├── CSE402 Skill mapping autumn 2026.pdf           # Course skill mapping rubric
+│   ├── Medicine_Reminder_Box_Report_Autumn_25_Batch_52.pdf
+│   └── iot_project_proposal_template.md               # UITS IoT project proposal template
 ├── supabase/
 │   └── migrations/
-│       └── 20261112000000_create_telemetry.sql # Database schema & RLS policies
+│       └── 20261112000000_create_telemetry.sql        # Database schema & RLS policies
 ├── test/
-│   └── dashboard_verification.test.js # Automated 10-point test runner (Node.js test framework)
+│   └── dashboard_verification.test.js                 # Automated 10-point test runner (Node.js test framework)
 ├── web/
-│   ├── index.html                     # Real-time web dashboard (TailwindCSS, Chart.js, MQTT, Open-Meteo)
-│   └── OneSignalSDKWorker.js          # Web Push Service Worker
-├── generate_pdf.js                    # Automated PDF proposal generator
-├── .gitignore                         # Git ignore rules for embedded development
-└── README.md                          # Main project documentation
+│   ├── index.html                                     # Real-time web dashboard (TailwindCSS, Chart.js, MQTT, Open-Meteo)
+│   └── OneSignalSDKWorker.js                          # Web Push Service Worker
+├── generate_final_report.js                           # Automated final lab report PDF generator
+├── generate_pdf.js                                    # Automated PDF proposal generator
+├── package.json
+├── LICENSE
+├── .gitignore                                         # Git ignore rules for embedded development
+└── README.md                                          # Main project documentation
 ```
 
 ---
@@ -198,7 +206,7 @@ Mega GND ---------------------------------+---> ESP32-S3 GND (Common Ground)
 
 ---
 
-## 6. Getting Started (Arduino IDE 2.x & Web App)
+## 7. Getting Started (Arduino IDE 2.x & Web App)
 
 For a complete step-by-step wiring guide, ASCII pin connection diagrams, and breadboard schematics, see **[hardware/pinout.md](hardware/pinout.md)**.
 
@@ -220,7 +228,7 @@ For a complete step-by-step wiring guide, ASCII pin connection diagrams, and bre
 The web application is engineered as a zero-dependency, production-grade SCADA telemetry terminal deployed directly onto **GitHub Pages** via **GitHub Actions**:
 
 * **Live Dashboard URL:** [https://fahadrahman444.github.io/AirGuard-IOT/](https://fahadrahman444.github.io/AirGuard-IOT/)
-* **Automated CI/CD Workflow:** [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml) automatically deploys the `web/` application on every push to `main`.
+* **Automated CI/CD Workflow:** [`../../.github/workflows/deploy-pages.yml`](../../.github/workflows/deploy-pages.yml) automatically runs tests and deploys `project/AirGuard-IOT/web/` on every push to `main`.
 * **Activation in GitHub:** In your repository on GitHub, navigate to **Settings $\rightarrow$ Pages**, and under **Build and deployment $\rightarrow$ Source**, select **GitHub Actions**.
 * **Local Run:** You can also open [`web/index.html`](web/index.html) directly in any modern browser or via VS Code Live Server.
 
@@ -232,6 +240,23 @@ The terminal automatically:
 
 ---
 
-## 7. License
+## 8. Automated Verification & Document Generation
+
+Run the 10-point dashboard & protocol test suite from `project/AirGuard-IOT/`:
+
+```bash
+npm test
+```
+
+Regenerate the official PDF documents into `docs/`:
+
+```bash
+npm run build:pdf      # Generates docs/AirGuard_IoT_Project_Proposal.pdf
+npm run build:report   # Generates docs/AirGuard_IoT_Final_Lab_Report_Autumn_2026.pdf
+```
+
+---
+
+## 9. License
 
 This project is licensed under the [MIT License](LICENSE).

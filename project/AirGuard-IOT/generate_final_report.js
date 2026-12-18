@@ -8,7 +8,7 @@ const MEGA_INO_PATH = path.join(ROOT, 'firmware', 'arduino_mega_airguard', 'ardu
 const ESP32_INO_PATH = path.join(ROOT, 'firmware', 'esp32_uart_airguard', 'esp32_uart_airguard.ino');
 const SQL_PATH = path.join(ROOT, 'supabase', 'migrations', '20261112000000_create_telemetry.sql');
 
-const OUTPUT_PDF = path.join(ROOT, 'AirGuard_IoT_Final_Lab_Report_Autumn_2026.pdf');
+const OUTPUT_PDF = path.join(ROOT, 'docs', 'AirGuard_IoT_Final_Lab_Report_Autumn_2026.pdf');
 const TEMP_HTML = path.join(ROOT, '_temp_final_report.html');
 
 function escapeHtml(str) {

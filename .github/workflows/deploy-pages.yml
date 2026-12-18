@@ -30,6 +30,7 @@ jobs:
           node-version: '20'
 
       - name: Run Automated Telemetry & Dashboard Tests
+        working-directory: project/AirGuard-IOT
         run: npm test
 
       - name: Setup GitHub Pages
@@ -38,7 +39,7 @@ jobs:
       - name: Upload Artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: 'web'
+          path: 'project/AirGuard-IOT/web'
 
       - name: Deploy to GitHub Pages
         id: deployment

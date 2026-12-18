@@ -29,6 +29,6 @@ This document details the active hardware components, quantities, functional des
 ---
 
 > [!NOTE]
-> * **All-in-One Architecture Advantage**: Adopting the **ESP32-S3** eliminates the previous dual-board (Arduino Mega + ESP8266) approach. This removes inter-chip UART bridges, eliminates serial baud bottlenecks, avoids 5V-to-3.3V level-shifter risks, and simplifies power distribution onto a single compact footprint.
+> * **Dual-MCU Bench & Standalone Option**: The active laboratory deployment pairs an **Arduino Mega 2560** (5V analog sensor acquisition for MQ-9 and MQ-135) with an **ESP32-S3** (3.3V dual-core Wi-Fi gateway) via a 1kΩ/2kΩ UART voltage divider. A standalone single-chip ESP32-S3 firmware (`firmware/esp32_airguard/`) is also provided for direct ADC1 wiring.
 > * **Targeted Gas Detection**: Incorporating the **MQ-9** sensor specifically addresses lethal odorless Carbon Monoxide (CO) poisoning hazards in enclosed lab/indoor spaces in tandem with combustible gas and flammable vapor detection.
 > * **Display Architecture**: The physical 16×2 character LCD has been superseded by a dedicated **Real-Time Web Application**. This eliminates physical display viewing constraints, reduces breadboard clutter, and enables remote multi-device monitoring across laptops, tablets, and smartphones.

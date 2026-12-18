@@ -5,7 +5,8 @@
   "main": "generate_pdf.js",
   "scripts": {
     "test": "node --test test/dashboard_verification.test.js",
-    "build:pdf": "node generate_pdf.js"
+    "build:pdf": "node generate_pdf.js",
+    "build:report": "node generate_final_report.js"
   },
   "keywords": [
     "iot",

@@ -334,14 +334,11 @@ function generateUITSStudentProposal(outputPath) {
   });
 }
 
-const targetPath = path.join(__dirname, 'AirGuard_IoT_Project_Proposal.pdf');
-const docsTargetPath = path.join(__dirname, 'docs/AirGuard_IoT_Project_Proposal.pdf');
+const docsTargetPath = path.join(__dirname, 'docs', 'AirGuard_IoT_Project_Proposal.pdf');
 
-generateUITSStudentProposal(targetPath)
+generateUITSStudentProposal(docsTargetPath)
   .then(() => {
-    fs.copyFileSync(targetPath, docsTargetPath);
     console.log('Successfully generated proposal PDF with O2 marked as future scope:');
-    console.log(' - ' + targetPath);
     console.log(' - ' + docsTargetPath);
   })
   .catch(err => {
