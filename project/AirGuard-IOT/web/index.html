@@ -1,0 +1,2089 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AirGuard — Environmental Telemetry Station</title>
+  
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- Supabase JS Client CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- Paho MQTT Client CDN -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/paho-mqtt/1.0.1/mqttws31.min.js"></script>
+  <!-- FontAwesome Icons CDN -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+  <!-- OneSignal Web Push SDK -->
+  <script src="https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js" defer></script>
+  <script>
+    window.OneSignalDeferred = window.OneSignalDeferred || [];
+    OneSignalDeferred.push(async function(OneSignal) {
+      await OneSignal.init({
+        appId: "32e1960b-9614-4e4d-b820-d7410ffcd707",
+        safari_web_id: "web.onesignal.auto.2b0cd0f2-3d64-4a96-b6d2-c215d89cc9e7",
+        notifyButton: {
+          enable: true,
+        },
+      });
+    });
+  </script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', 'Helvetica', 'Arial', 'sans-serif'],
+            mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace']
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    body {
+      background-color: #f1f5f9;
+      color: #0f172a;
+      -webkit-font-smoothing: antialiased;
+    }
+    .card-shell {
+      background-color: #ffffff;
+      border: 1px solid #cbd5e1;
+      box-shadow: 0 1px 3px 0 rgba(15, 23, 42, 0.08), 0 1px 2px -1px rgba(15, 23, 42, 0.06);
+      border-radius: 0.5rem;
+    }
+    .bar-track {
+      background-color: #e2e8f0;
+    }
+    .bar-indicator {
+      transition: width 0.35s ease, background-color 0.35s ease;
+    }
+    @keyframes alert-pulse-box {
+      0%, 100% { background-color: #fff1f2; border-color: #f43f5e; }
+      50% { background-color: #ffe4e6; border-color: #e11d48; }
+    }
+    .alarm-critical-active {
+      animation: alert-pulse-box 1s infinite ease-in-out;
+    }
+  </style>
+</head>
+<body class="min-h-screen text-[13px] selection:bg-slate-900 selection:text-white pb-12">
+
+  <!-- Top Navigation & System Health Header -->
+  <header class="border-b border-slate-300 bg-white/98 backdrop-blur sticky top-0 z-50 shadow-2xs">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between">
+      
+      <!-- System Identification -->
+      <div class="flex items-center space-x-3">
+        <div class="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center font-black text-xs tracking-wider shadow-sm">
+          AG
+        </div>
+        <div class="flex items-center space-x-2">
+          <span class="font-extrabold text-base tracking-tight text-slate-900">AirGuard IoT</span>
+        </div>
+      </div>
+
+      <!-- Live Connectivity Telemetry Badges -->
+      <div class="flex items-center space-x-2.5 font-mono text-[11px]">
+        <!-- MQTT Status -->
+        <div class="flex items-center space-x-1.5 px-2.5 py-1 rounded-md bg-slate-50 border border-slate-300 font-medium">
+          <span id="mqtt-dot" class="w-2 h-2 rounded-full bg-amber-500"></span>
+          <span class="text-slate-600 font-bold">MQTT:</span>
+          <span id="mqtt-status" class="text-slate-900 font-extrabold">CONNECTING</span>
+        </div>
+
+        <!-- Supabase Status -->
+        <div class="hidden sm:flex items-center space-x-1.5 px-2.5 py-1 rounded-md bg-slate-50 border border-slate-300 font-medium">
+          <span id="supabase-dot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+          <span class="text-slate-600 font-bold">DB:</span>
+          <span id="supabase-status" class="text-slate-900 font-extrabold">SYNCING</span>
+        </div>
+
+        <!-- Packet Counter -->
+        <div class="hidden md:flex items-center space-x-1 px-2.5 py-1 rounded-md bg-slate-50 border border-slate-300 text-slate-700 font-medium">
+          <span class="font-bold text-slate-600">PKTS:</span>
+          <span id="packet-counter" class="text-slate-900 font-black">0</span>
+        </div>
+
+        <!-- System Clock -->
+        <div class="hidden lg:inline text-slate-700 font-mono text-[11px] font-bold bg-slate-100 px-2.5 py-1 rounded-md border border-slate-300" id="system-clock">00:00:00 UTC</div>
+
+        <!-- Audio Siren Mute Toggle -->
+        <button id="btn-audio" class="p-1.5 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 transition shadow-2xs cursor-pointer" title="Toggle Alarm Sound">
+          <i id="audio-icon" class="fa-solid fa-volume-high text-xs w-4 text-center"></i>
+        </button>
+
+        <!-- Browser Desktop Notification Toggle -->
+        <button id="btn-notify" class="p-1.5 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 transition shadow-2xs cursor-pointer" title="Enable Desktop Alert Notifications">
+          <i id="notify-icon" class="fa-regular fa-bell text-xs w-4 text-center"></i>
+        </button>
+      </div>
+
+    </div>
+  </header>
+
+  <!-- Floating Toast Notification Container -->
+  <div id="toast-container" class="fixed top-16 right-4 z-50 flex flex-col space-y-2 pointer-events-none max-w-sm w-full"></div>
+
+  <!-- Main Telemetry Body -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 pt-5 space-y-5">
+
+    <!-- Global Hazard Status (Hidden in normal view per user specification, maintains test and JS IDs) -->
+    <div id="safety-strip" class="hidden" aria-hidden="true">
+      <span id="status-pill"></span>
+      <span id="safety-title"></span>
+      <span id="safety-desc"></span>
+    </div>
+
+    <!-- High-Density Instrument Metric Cards (Active + Future Work Phase 2) -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 items-stretch">
+
+      <!-- Channel 1: MQ-135 Air Quality (Active) -->
+      <div class="p-4 sm:p-5 rounded-lg card-shell flex flex-col justify-between h-full">
+        <div>
+          <div class="flex justify-between items-center mb-2">
+            <span class="text-xs font-extrabold text-slate-800 uppercase tracking-wider">Air Quality</span>
+            <span class="font-mono text-[10px] text-emerald-900 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded font-extrabold shadow-2xs">ACTIVE</span>
+          </div>
+          <div class="flex items-baseline space-x-2 my-2">
+            <span id="val-aqi" class="text-3xl font-black font-mono text-slate-900 tracking-tight">--</span>
+            <span class="text-xs text-slate-600 font-mono font-bold">counts</span>
+            <span class="text-slate-300">|</span>
+            <span id="val-aqi-ppm" class="text-xs font-black font-mono text-sky-900 bg-sky-100 px-2 py-0.5 rounded border border-sky-300">-- PPM</span>
+          </div>
+
+          <!-- Gas Decomposition Grid for MQ-135 -->
+          <div class="grid grid-cols-2 gap-2 my-2.5">
+            <div class="bg-slate-50/90 p-2 rounded-md border border-slate-200 shadow-2xs">
+              <span class="text-[9px] font-mono text-slate-600 font-bold uppercase block">CO₂ (Carbon Dioxide)</span>
+              <div class="flex items-baseline space-x-1 mt-0.5">
+                <span id="val-co2-ppm" class="text-sm font-black font-mono text-slate-900">--</span>
+                <span class="text-[9px] text-slate-500 font-mono font-bold">PPM</span>
+              </div>
+              <span id="tag-co2" class="text-[9px] font-extrabold text-emerald-700 block truncate">400–800 Normal</span>
+            </div>
+            <div class="bg-slate-50/90 p-2 rounded-md border border-slate-200 shadow-2xs">
+              <span class="text-[9px] font-mono text-slate-600 font-bold uppercase block">NH₃ (Ammonia)</span>
+              <div class="flex items-baseline space-x-1 mt-0.5">
+                <span id="val-nh3-ppm" class="text-sm font-black font-mono text-slate-900">--</span>
+                <span class="text-[9px] text-slate-500 font-mono font-bold">PPM</span>
+              </div>
+              <span id="tag-nh3" class="text-[9px] font-extrabold text-emerald-700 block truncate">&lt;1.0 Clean</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="space-y-2 pt-2.5 border-t border-slate-200 mt-2">
+          <div class="w-full h-2 rounded-full bar-track overflow-hidden">
+            <div id="bar-aqi" class="bar-indicator h-full bg-emerald-500" style="width: 0%;"></div>
+          </div>
+          <div class="flex justify-between font-mono text-[10px] text-slate-600 font-medium">
+            <span>Range: &lt;1200 safe</span>
+            <span id="ch1-status" class="text-emerald-700 font-extrabold uppercase">NORMAL</span>
+          </div>
+          <div class="flex justify-between font-mono text-[10px] text-slate-500 pt-1 border-t border-slate-100">
+            <span>Target: CO₂, NH₃, Smoke</span>
+            <span>Session: <span id="ch1-range" class="text-slate-800 font-bold">-- / --</span></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Channel 2: MQ-9 Carbon Monoxide & Gas (Active) -->
+      <div class="p-4 sm:p-5 rounded-lg card-shell flex flex-col justify-between h-full">
+        <div>
+          <div class="flex justify-between items-center mb-2">
+            <span class="text-xs font-extrabold text-slate-800 uppercase tracking-wider">CO & Gas</span>
+            <span class="font-mono text-[10px] text-emerald-900 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded font-extrabold shadow-2xs">ACTIVE</span>
+          </div>
+          <div class="flex items-baseline space-x-2 my-2">
+            <span id="val-cogas" class="text-3xl font-black font-mono text-slate-900 tracking-tight">--</span>
+            <span class="text-xs text-slate-600 font-mono font-bold">counts</span>
+            <span class="text-slate-300">|</span>
+            <span id="val-cogas-ppm" class="text-xs font-black font-mono text-rose-900 bg-rose-100 px-2 py-0.5 rounded border border-rose-300">-- PPM</span>
+          </div>
+
+          <!-- Gas Decomposition Grid for MQ-9 -->
+          <div class="grid grid-cols-2 gap-2 my-2.5">
+            <div class="bg-slate-50/90 p-2 rounded-md border border-slate-200 shadow-2xs">
+              <span class="text-[9px] font-mono text-slate-600 font-bold uppercase block">CO (Carbon Monoxide)</span>
+              <div class="flex items-baseline space-x-1 mt-0.5">
+                <span id="val-co-ppm-detail" class="text-sm font-black font-mono text-slate-900">--</span>
+                <span class="text-[9px] text-slate-500 font-mono font-bold">PPM</span>
+              </div>
+              <span id="tag-co" class="text-[9px] font-extrabold text-emerald-700 block truncate">&lt;5.0 Safe</span>
+            </div>
+            <div class="bg-slate-50/90 p-2 rounded-md border border-slate-200 shadow-2xs">
+              <span class="text-[9px] font-mono text-slate-600 font-bold uppercase block">CH₄ / LPG Gas</span>
+              <div class="flex items-baseline space-x-1 mt-0.5">
+                <span id="val-combustible-ppm" class="text-sm font-black font-mono text-slate-900">--</span>
+                <span class="text-[9px] text-slate-500 font-mono font-bold">PPM</span>
+              </div>
+              <span id="tag-combustible" class="text-[9px] font-extrabold text-emerald-700 block truncate">&lt;200 Trace</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="space-y-2 pt-2.5 border-t border-slate-200 mt-2">
+          <div class="w-full h-2 rounded-full bar-track overflow-hidden">
+            <div id="bar-cogas" class="bar-indicator h-full bg-emerald-500" style="width: 0%;"></div>
+          </div>
+          <div class="flex justify-between font-mono text-[10px] text-slate-600 font-medium">
+            <span>Range: &lt;1000 safe</span>
+            <span id="ch2-status" class="text-emerald-700 font-extrabold uppercase">NORMAL</span>
+          </div>
+          <div class="flex justify-between font-mono text-[10px] text-slate-500 pt-1 border-t border-slate-100">
+            <span>Target: CO, CH₄, LPG</span>
+            <span>Session: <span id="ch2-range" class="text-slate-800 font-bold">-- / --</span></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Channel 3: Climate DHT11 / Cloud Ingestion -->
+      <div class="p-4 sm:p-5 rounded-lg card-shell flex flex-col justify-between h-full">
+        <div>
+          <div class="flex justify-between items-center mb-2">
+            <span class="text-xs font-extrabold text-slate-800 uppercase tracking-wider">Ambient Climate</span>
+            <span id="climate-badge" class="font-mono text-[10px] text-sky-900 bg-sky-100 border border-sky-300 px-2 py-0.5 rounded font-extrabold shadow-2xs">LIVE SYNC</span>
+          </div>
+          
+          <div class="grid grid-cols-2 gap-2 my-2.5">
+            <div class="bg-slate-50/90 p-2 rounded-md border border-slate-200 shadow-2xs">
+              <span class="text-[10px] font-mono text-slate-600 font-bold uppercase block">Temp</span>
+              <div class="flex items-baseline space-x-1 mt-0.5">
+                <span id="val-temp" class="text-2xl font-black font-mono text-slate-900">--.-</span>
+                <span class="text-xs text-slate-500 font-mono font-bold">°C</span>
+              </div>
+            </div>
+            <div class="bg-slate-50/90 p-2 rounded-md border border-slate-200 shadow-2xs">
+              <span class="text-[10px] font-mono text-slate-600 font-bold uppercase block">Humidity</span>
+              <div class="flex items-baseline space-x-1 mt-0.5">
+                <span id="val-hum" class="text-2xl font-black font-mono text-slate-900">--.-</span>
+                <span class="text-xs text-slate-500 font-mono font-bold">%</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Weather Condition quick badge -->
+          <div class="flex items-center justify-between font-mono text-[9px] bg-sky-50 text-sky-900 px-2 py-1 rounded border border-sky-200 my-1 font-semibold">
+            <span class="flex items-center gap-1"><span id="ch3-weather-icon">☀️</span> <span id="ch3-weather-condition" class="font-bold">Dhaka: Syncing...</span></span>
+            <span id="ch3-wind-pill" class="text-slate-700 font-bold">-- km/h</span>
+          </div>
+        </div>
+
+        <div class="pt-2.5 border-t border-slate-200 space-y-1 mt-2">
+          <div class="flex justify-between font-mono text-[10px] text-slate-600 font-medium">
+            <span>Dew Pt: <span id="val-dew" class="text-slate-900 font-bold">--.- °C</span></span>
+            <span>Feels: <span id="val-feels-like" class="text-slate-800 font-bold">--.-</span>°C</span>
+          </div>
+          <div class="flex justify-between font-mono text-[10px] text-slate-500 pt-1 border-t border-slate-100">
+            <span>Air Dispersion:</span>
+            <span id="ch3-dispersion-badge" class="text-emerald-700 font-extrabold">Nominal Airflow</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Channel 4: Optical Dust GP2Y1010AU0F (Future Work) -->
+      <div class="p-4 sm:p-5 rounded-lg card-shell flex flex-col justify-between h-full bg-slate-50/80 border border-dashed border-slate-400">
+        <div>
+          <div class="flex justify-between items-center mb-2">
+            <span class="text-xs font-extrabold text-slate-700 uppercase tracking-wider">Suspended Dust</span>
+            <span class="font-mono text-[9px] text-indigo-900 bg-indigo-100 border border-indigo-300 px-2 py-0.5 rounded font-extrabold uppercase shadow-2xs">FUTURE WORK</span>
+          </div>
+          <div class="flex items-baseline space-x-2 my-2">
+            <span id="val-dust" class="text-3xl font-black font-mono text-slate-400 tracking-tight">--</span>
+            <span class="text-xs text-slate-500 font-mono font-bold">µg/m³</span>
+          </div>
+
+          <!-- Matching Structural Breakdown Grid for Dust -->
+          <div class="grid grid-cols-2 gap-2 my-2.5">
+            <div class="bg-white/90 p-2 rounded-md border border-slate-200 shadow-2xs">
+              <span class="text-[9px] font-mono text-slate-600 font-bold uppercase block">Particulate</span>
+              <div class="flex items-baseline space-x-1 mt-0.5">
+                <span class="text-sm font-black font-mono text-slate-700">PM2.5 / 10</span>
+              </div>
+              <span class="text-[9px] font-extrabold text-indigo-700 block truncate">Optical Scatter</span>
+            </div>
+            <div class="bg-white/90 p-2 rounded-md border border-slate-200 shadow-2xs">
+              <span class="text-[9px] font-mono text-slate-600 font-bold uppercase block">WHO Target</span>
+              <div class="flex items-baseline space-x-1 mt-0.5">
+                <span class="text-sm font-black font-mono text-slate-700">&lt;15.0</span>
+                <span class="text-[9px] text-slate-500 font-mono font-bold">µg/m³</span>
+              </div>
+              <span class="text-[9px] font-extrabold text-emerald-700 block truncate">Guideline Norm</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="space-y-2 pt-2.5 border-t border-slate-200 mt-2">
+          <div class="w-full h-2 rounded-full bar-track overflow-hidden">
+            <div id="bar-dust" class="bar-indicator h-full bg-slate-400" style="width: 0%;"></div>
+          </div>
+          <div class="flex justify-between font-mono text-[10px] text-slate-600 font-medium">
+            <span>GP2Y1010 (PM2.5)</span>
+            <span id="ch3-status" class="text-indigo-800 font-extrabold uppercase">RESERVED (PHASE 2)</span>
+          </div>
+          <div class="flex justify-between font-mono text-[10px] text-slate-500 pt-1 border-t border-slate-200">
+            <span>Interface: GPIO 4 / 6</span>
+            <span>Session: <span id="ch3-range" class="text-slate-700 font-bold">Phase 2</span></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Channel 5: Oxygen Concentration ME2-O2 (Future Work) -->
+      <div class="p-4 sm:p-5 rounded-lg card-shell flex flex-col justify-between h-full bg-slate-50/80 border border-dashed border-slate-400">
+        <div>
+          <div class="flex justify-between items-center mb-2">
+            <span class="text-xs font-extrabold text-slate-700 uppercase tracking-wider">Oxygen Level (O₂)</span>
+            <span class="font-mono text-[9px] text-indigo-900 bg-indigo-100 border border-indigo-300 px-2 py-0.5 rounded font-extrabold uppercase shadow-2xs">FUTURE WORK</span>
+          </div>
+          <div class="flex items-baseline space-x-2 my-2">
+            <span id="val-o2" class="text-3xl font-black font-mono text-slate-400 tracking-tight">20.9</span>
+            <span class="text-xs text-slate-500 font-mono font-bold">% Vol</span>
+          </div>
+
+          <!-- Matching Structural Breakdown Grid for Oxygen -->
+          <div class="grid grid-cols-2 gap-2 my-2.5">
+            <div class="bg-white/90 p-2 rounded-md border border-slate-200 shadow-2xs">
+              <span class="text-[9px] font-mono text-slate-600 font-bold uppercase block">Atmospheric</span>
+              <div class="flex items-baseline space-x-1 mt-0.5">
+                <span class="text-sm font-black font-mono text-slate-700">20.9%</span>
+                <span class="text-[9px] text-slate-500 font-mono font-bold">Vol</span>
+              </div>
+              <span class="text-[9px] font-extrabold text-emerald-700 block truncate">Sea-Level Norm</span>
+            </div>
+            <div class="bg-white/90 p-2 rounded-md border border-slate-200 shadow-2xs">
+              <span class="text-[9px] font-mono text-slate-600 font-bold uppercase block">OSHA Band</span>
+              <div class="flex items-baseline space-x-1 mt-0.5">
+                <span class="text-sm font-black font-mono text-slate-700">19.5–23.5%</span>
+              </div>
+              <span class="text-[9px] font-extrabold text-indigo-700 block truncate">Mandate Band</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="space-y-2 pt-2.5 border-t border-slate-200 mt-2">
+          <div class="w-full h-2 rounded-full bar-track overflow-hidden">
+            <div id="bar-o2" class="bar-indicator h-full bg-slate-400" style="width: 87%;"></div>
+          </div>
+          <div class="flex justify-between font-mono text-[10px] text-slate-600 font-medium">
+            <span>ME2-O2 (Electrochemical)</span>
+            <span class="text-indigo-800 font-extrabold uppercase">RESERVED (PHASE 2)</span>
+          </div>
+          <div class="flex justify-between font-mono text-[10px] text-slate-500 pt-1 border-t border-slate-200">
+            <span>Interface: GPIO 5 (ADC1)</span>
+            <span class="text-slate-700 font-bold">19.5%–23.5% OSHA</span>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Time Horizon & Point-of-Day History Filter Toolbar -->
+    <div class="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg card-shell">
+      <div class="flex items-center space-x-2.5">
+        <span class="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center">
+          <i class="fa-solid fa-clock-rotate-left mr-1.5 text-slate-500"></i> TIMELINE VIEW:
+        </span>
+        <div class="flex items-center space-x-1.5 font-mono text-[11px]">
+          <button id="btn-mode-live" class="px-3 py-1.5 rounded-md font-bold transition bg-slate-900 text-white shadow-sm hover:bg-slate-800 cursor-pointer">
+            ⚡ LIVE STREAM
+          </button>
+          <button id="btn-mode-hourly" class="px-3 py-1.5 rounded-md font-semibold transition bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 cursor-pointer">
+            📊 HOURLY BREAKDOWN
+          </button>
+          <button id="btn-mode-24h" class="px-3 py-1.5 rounded-md font-semibold transition bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 cursor-pointer">
+            📅 24-HOUR DAY TIMELINE
+          </button>
+        </div>
+      </div>
+      <div class="text-[11px] font-mono text-slate-600 flex items-center space-x-3">
+        <span id="timeline-indicator" class="flex items-center space-x-1.5 px-2.5 py-1 rounded bg-emerald-50 text-emerald-800 border border-emerald-300 font-bold">
+          <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+          <span>MODE: REAL-TIME (2S REFRESH)</span>
+        </span>
+        <span class="hidden sm:flex items-center space-x-1 text-slate-600 font-semibold">
+          <span>LAST PKT:</span>
+          <span id="last-timestamp" class="text-slate-900 font-black">WAITING FOR SENSOR DATA</span>
+        </span>
+      </div>
+    </div>
+
+    <!-- Live Meteorological Station & Atmospheric Microclimate (Dhaka, Bangladesh) -->
+    <div class="p-4 sm:p-5 rounded-lg card-shell bg-gradient-to-r from-white via-sky-50/25 to-slate-50 border border-slate-300 shadow-sm">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-3 pb-2.5 border-b border-slate-200">
+        <div class="flex items-center space-x-3">
+          <div class="w-10 h-10 rounded-lg bg-sky-100 border border-sky-300 flex items-center justify-center text-sky-700 text-xl shadow-2xs">
+            <i id="weather-station-icon" class="fa-solid fa-cloud-sun"></i>
+          </div>
+          <div>
+            <div class="flex items-center space-x-2">
+              <span class="font-black text-xs text-slate-900 uppercase tracking-wider">Dhaka Meteorological & Microclimate Station</span>
+              <span class="text-[9px] font-mono px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-300 font-black flex items-center gap-1 shadow-2xs">
+                <span class="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse"></span> OPEN-METEO LIVE
+              </span>
+            </div>
+            <span class="text-[11px] text-slate-600 font-mono font-medium flex items-center gap-1.5 mt-0.5">
+              <i class="fa-solid fa-location-dot text-rose-600 text-[10px]"></i> Dhaka, Bangladesh • UITS Campus Microclimate Area (23.81°N, 90.41°E)
+            </span>
+          </div>
+        </div>
+
+        <div class="flex items-center space-x-2.5 text-[11px] font-mono">
+          <span id="weather-last-updated" class="text-slate-500 font-semibold text-[10px] bg-slate-100 px-2 py-0.5 rounded border border-slate-200">Synced: --:--:--</span>
+          <button id="btn-refresh-weather" onclick="fetchInternetWeather()" class="px-3 py-1 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-[11px] font-mono transition flex items-center gap-1 shadow-2xs font-bold cursor-pointer">
+            <i class="fa-solid fa-arrows-rotate text-[10px] text-sky-600"></i> UPDATE WEATHER
+          </button>
+        </div>
+      </div>
+
+      <!-- Current Meteorological Readings Grid -->
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-3">
+        <!-- 1. Condition & Ambient Temp -->
+        <div class="bg-slate-50/90 p-3 rounded-lg border border-slate-200 shadow-2xs">
+          <span class="text-[10px] font-mono text-slate-600 font-bold uppercase block">Condition & Temp</span>
+          <div class="flex items-baseline space-x-1.5 mt-1">
+            <span id="wx-current-icon" class="text-xl">☀️</span>
+            <span id="wx-temp" class="text-2xl font-black font-mono text-slate-900">--.-</span>
+            <span class="text-xs text-slate-500 font-mono font-bold">°C</span>
+          </div>
+          <span id="wx-desc" class="text-[10px] font-bold text-sky-800 block mt-0.5 truncate">Syncing...</span>
+        </div>
+
+        <!-- 2. Apparent / Feels Like -->
+        <div class="bg-slate-50/90 p-3 rounded-lg border border-slate-200 shadow-2xs">
+          <span class="text-[10px] font-mono text-slate-600 font-bold uppercase block">Feels Like</span>
+          <div class="flex items-baseline space-x-1 mt-1">
+            <span id="wx-feels" class="text-2xl font-black font-mono text-slate-900">--.-</span>
+            <span class="text-xs text-slate-500 font-mono font-bold">°C</span>
+          </div>
+          <span class="text-[10px] text-slate-500 block mt-0.5 font-mono font-medium">Apparent Thermal</span>
+        </div>
+
+        <!-- 3. Relative Humidity & Dew Point -->
+        <div class="bg-slate-50/90 p-3 rounded-lg border border-slate-200 shadow-2xs">
+          <span class="text-[10px] font-mono text-slate-600 font-bold uppercase block">Relative Humidity</span>
+          <div class="flex items-baseline space-x-1 mt-1">
+            <span id="wx-hum" class="text-2xl font-black font-mono text-slate-900">--.-</span>
+            <span class="text-xs text-slate-500 font-mono font-bold">%</span>
+          </div>
+          <span id="wx-dew-label" class="text-[10px] text-slate-600 block mt-0.5 font-mono font-medium">Dew Pt: --.-°C</span>
+        </div>
+
+        <!-- 4. Surface Wind Speed & Direction -->
+        <div class="bg-slate-50/90 p-3 rounded-lg border border-slate-200 shadow-2xs">
+          <span class="text-[10px] font-mono text-slate-600 font-bold uppercase block">Surface Wind</span>
+          <div class="flex items-baseline space-x-1 mt-1">
+            <span id="wx-wind" class="text-2xl font-black font-mono text-slate-900">--.-</span>
+            <span class="text-xs text-slate-500 font-mono font-bold">km/h</span>
+          </div>
+          <span id="wx-wind-dir" class="text-[10px] text-slate-700 block mt-0.5 font-mono font-bold">Dir: -- (--)</span>
+        </div>
+
+        <!-- 5. Barometric Pressure -->
+        <div class="bg-slate-50/90 p-3 rounded-lg border border-slate-200 shadow-2xs">
+          <span class="text-[10px] font-mono text-slate-600 font-bold uppercase block">Barometer</span>
+          <div class="flex items-baseline space-x-1 mt-1">
+            <span id="wx-pressure" class="text-2xl font-black font-mono text-slate-900">----</span>
+            <span class="text-xs text-slate-500 font-mono font-bold">hPa</span>
+          </div>
+          <span class="text-[10px] text-slate-500 block mt-0.5 font-mono font-medium">Surface Atmos</span>
+        </div>
+
+        <!-- 6. Gas Dispersion Safety Correlation -->
+        <div class="bg-slate-50/90 p-3 rounded-lg border border-slate-200 shadow-2xs">
+          <span class="text-[10px] font-mono text-slate-600 font-bold uppercase block">Gas Dispersion</span>
+          <div class="flex items-center space-x-1 mt-1">
+            <span id="wx-dispersion-badge" class="text-[10px] font-black font-mono px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-300 truncate shadow-2xs">MODERATE</span>
+          </div>
+          <span id="wx-dispersion-desc" class="text-[9px] text-slate-600 block mt-1 font-mono font-medium truncate">Ventilation: Stable</span>
+        </div>
+      </div>
+
+      <!-- 3-Day Micro-Forecast Strip -->
+      <div class="pt-2.5 border-t border-slate-200">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-[10px] font-mono font-black text-slate-600 uppercase tracking-wider flex items-center gap-1.5">
+            <i class="fa-solid fa-calendar-days text-slate-500"></i> 3-DAY DHAKA ATMOSPHERIC FORECAST
+          </span>
+          <span class="text-[9px] font-mono text-slate-500 font-medium">Updates hourly via WMO Station Model</span>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+          <div class="flex items-center justify-between p-2.5 rounded-lg bg-white/90 border border-slate-200 font-mono text-[11px] shadow-2xs">
+            <span class="font-extrabold text-slate-800 flex items-center gap-1.5"><span id="fc-day-0">Today</span></span>
+            <span id="fc-icon-0" class="text-base">☀️</span>
+            <span class="text-slate-700 font-bold"><span id="fc-max-0" class="font-black text-slate-900">--°</span> / <span id="fc-min-0" class="text-slate-500">--°</span></span>
+            <span class="text-[10px] text-sky-800 font-bold bg-sky-50 px-2 py-0.5 rounded border border-sky-200"><i class="fa-solid fa-umbrella text-[9px] mr-1"></i><span id="fc-rain-0">0%</span></span>
+          </div>
+
+          <div class="flex items-center justify-between p-2.5 rounded-lg bg-white/90 border border-slate-200 font-mono text-[11px] shadow-2xs">
+            <span class="font-extrabold text-slate-800 flex items-center gap-1.5"><span id="fc-day-1">Tomorrow</span></span>
+            <span id="fc-icon-1" class="text-base">⛅</span>
+            <span class="text-slate-700 font-bold"><span id="fc-max-1" class="font-black text-slate-900">--°</span> / <span id="fc-min-1" class="text-slate-500">--°</span></span>
+            <span class="text-[10px] text-sky-800 font-bold bg-sky-50 px-2 py-0.5 rounded border border-sky-200"><i class="fa-solid fa-umbrella text-[9px] mr-1"></i><span id="fc-rain-1">0%</span></span>
+          </div>
+
+          <div class="flex items-center justify-between p-2.5 rounded-lg bg-white/90 border border-slate-200 font-mono text-[11px] shadow-2xs">
+            <span class="font-extrabold text-slate-800 flex items-center gap-1.5"><span id="fc-day-2">Day After</span></span>
+            <span id="fc-icon-2" class="text-base">⛅</span>
+            <span class="text-slate-700 font-bold"><span id="fc-max-2" class="font-black text-slate-900">--°</span> / <span id="fc-min-2" class="text-slate-500">--°</span></span>
+            <span class="text-[10px] text-sky-800 font-bold bg-sky-50 px-2 py-0.5 rounded border border-sky-200"><i class="fa-solid fa-umbrella text-[9px] mr-1"></i><span id="fc-rain-2">0%</span></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Dual Oscilloscope Waveform Traces (Fixed Visible Grid & Active Standby) -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      
+      <!-- Chart 1: Air Quality & Combustible Gas -->
+      <div class="p-4 sm:p-5 rounded-lg card-shell relative border border-slate-300 shadow-sm">
+        <div class="flex items-center justify-between mb-3">
+          <div class="flex items-center space-x-2">
+            <span class="font-black text-xs text-slate-900 uppercase tracking-wider">TRACE 1 // AIR POLLUTION & GAS SPECTRUM</span>
+          </div>
+          <div class="flex items-center space-x-2 text-[11px] font-mono">
+            <button id="btn-zoom-gas" class="px-2.5 py-1 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-[10px] font-bold transition flex items-center shadow-2xs cursor-pointer" title="Magnify subtle sensor fluctuations">
+              <i class="fa-solid fa-magnifying-glass-chart text-sky-600 mr-1.5"></i><span id="zoom-gas-label">ZOOM: OFF</span>
+            </button>
+            <span class="flex items-center space-x-1 bg-sky-50 text-sky-800 border border-sky-200 px-2 py-0.5 rounded font-bold text-[10px]"><span class="w-2 h-2 rounded-full bg-sky-600"></span><span>MQ-135</span></span>
+            <span class="flex items-center space-x-1 bg-rose-50 text-rose-800 border border-rose-200 px-2 py-0.5 rounded font-bold text-[10px]"><span class="w-2 h-2 rounded-full bg-rose-600"></span><span>MQ-9</span></span>
+          </div>
+        </div>
+
+        <!-- Standby Watermark (Hides automatically upon telemetry arrival) -->
+        <div id="chart-gas-standby" class="absolute inset-x-4 inset-y-12 flex flex-col items-center justify-center pointer-events-none transition-opacity duration-300">
+          <span class="font-mono text-[11px] font-bold text-slate-600 bg-white/95 px-3.5 py-1.5 rounded-md border border-slate-300 shadow-md flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-sky-500 animate-pulse"></span>
+            OSCILLOSCOPE ARMED — AWAITING ESP32-S3 TELEMETRY STREAM
+          </span>
+        </div>
+
+        <div class="h-60">
+          <canvas id="chart-gas"></canvas>
+        </div>
+      </div>
+
+      <!-- Chart 2: Dust Density & Ambient Temperature -->
+      <div class="p-4 sm:p-5 rounded-lg card-shell relative border border-slate-300 shadow-sm">
+        <div class="flex items-center justify-between mb-3">
+          <div class="flex items-center space-x-2">
+            <span class="font-black text-xs text-slate-900 uppercase tracking-wider">TRACE 2 // PARTICULATE DUST & TEMPERATURE</span>
+          </div>
+          <div class="flex items-center space-x-2 text-[11px] font-mono">
+            <button id="btn-zoom-dust" class="px-2.5 py-1 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-[10px] font-bold transition flex items-center shadow-2xs cursor-pointer" title="Magnify subtle sensor fluctuations">
+              <i class="fa-solid fa-magnifying-glass-chart text-amber-600 mr-1.5"></i><span id="zoom-dust-label">ZOOM: OFF</span>
+            </button>
+            <span class="flex items-center space-x-1 bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded font-bold text-[10px]"><span class="w-2 h-2 rounded-full bg-amber-500"></span><span>Dust</span></span>
+            <span class="flex items-center space-x-1 bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded font-bold text-[10px]"><span class="w-2 h-2 rounded-full bg-emerald-600"></span><span>Temp</span></span>
+          </div>
+        </div>
+
+        <!-- Standby Watermark -->
+        <div id="chart-dust-standby" class="absolute inset-x-4 inset-y-12 flex flex-col items-center justify-center pointer-events-none transition-opacity duration-300">
+          <span class="font-mono text-[11px] font-bold text-slate-600 bg-white/95 px-3.5 py-1.5 rounded-md border border-slate-300 shadow-md flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse"></span>
+            OSCILLOSCOPE ARMED — AWAITING ESP32-S3 TELEMETRY STREAM
+          </span>
+        </div>
+
+        <div class="h-60">
+          <canvas id="chart-dust"></canvas>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Historical Telemetry Ledger Table (Supabase Cold Sink) -->
+    <div class="rounded-lg card-shell border border-slate-300 shadow-sm overflow-hidden">
+      <div class="px-4 py-3.5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center space-x-2">
+          <i class="fa-solid fa-database text-slate-500 text-xs"></i>
+          <span class="font-black text-xs text-slate-900 uppercase tracking-wider">Supabase Postgres Telemetry Ledger</span>
+          <span class="text-slate-500 text-xs font-mono font-bold">(Cold Sink // 15s Cadence)</span>
+        </div>
+        <div class="flex items-center space-x-2">
+          <button id="btn-refresh" class="px-3 py-1 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-[11px] font-mono text-slate-800 font-bold transition flex items-center gap-1 shadow-2xs cursor-pointer">
+            <i class="fa-solid fa-arrows-rotate text-[10px] text-sky-600"></i> REFRESH
+          </button>
+          <button id="btn-export-csv" class="px-3 py-1 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-[11px] font-mono text-slate-800 font-bold transition flex items-center gap-1 shadow-2xs cursor-pointer">
+            <i class="fa-solid fa-file-csv text-[10px] text-emerald-600"></i> EXPORT CSV
+          </button>
+          <button id="btn-export-json" class="px-3 py-1 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-[11px] font-mono text-slate-800 font-bold transition flex items-center gap-1 shadow-2xs cursor-pointer">
+            <i class="fa-solid fa-code text-[10px] text-indigo-600"></i> EXPORT JSON
+          </button>
+          <button id="btn-export-pdf" class="px-3.5 py-1 rounded-md border border-rose-600 bg-rose-600 hover:bg-rose-700 text-[11px] font-mono text-white transition flex items-center gap-1 font-bold shadow-xs cursor-pointer">
+            <i class="fa-solid fa-file-pdf text-[11px] text-white"></i> OFFICIAL REPORT (PDF)
+          </button>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-left font-mono text-[11px]">
+          <thead class="bg-slate-100 text-slate-800 border-b border-slate-300 text-[10px] font-black uppercase tracking-wider">
+            <tr>
+              <th class="py-3 px-4 font-black">RECORD ID</th>
+              <th class="py-3 px-4 font-black">TIMESTAMP (UTC)</th>
+              <th class="py-3 px-4 font-black">MQ-135 (AQI)</th>
+              <th class="py-3 px-4 font-black">MQ-9 (CO/GAS)</th>
+              <th class="py-3 px-4 font-black">DUST (µg/m³)</th>
+              <th class="py-3 px-4 font-black">TEMP (°C)</th>
+              <th class="py-3 px-4 font-black">HUMIDITY (%RH)</th>
+              <th class="py-3 px-4 text-right font-black">SAFETY STATUS</th>
+            </tr>
+          </thead>
+          <tbody id="telemetry-table-body" class="divide-y divide-slate-200 text-slate-800">
+            <tr>
+              <td colspan="8" class="py-6 text-center text-slate-500 font-sans italic font-medium">
+                Connecting to Supabase Postgres endpoint...
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Laboratory Test Bench Controls (Simulation Toolbar) -->
+    <details class="p-4 rounded-lg card-shell border border-slate-300 shadow-sm text-xs">
+      <summary class="cursor-pointer font-black text-slate-800 hover:text-slate-950 transition flex items-center justify-between">
+        <span><i class="fa-solid fa-sliders mr-2 text-slate-500"></i> LAB VIVA / DEMO BENCH SIMULATOR (CLICK TO EXPAND)</span>
+        <span class="text-[10px] font-mono font-bold text-slate-500 uppercase bg-slate-100 px-2 py-0.5 rounded border border-slate-200">Interactive Testing Controls</span>
+      </summary>
+      <div class="mt-3.5 pt-3.5 border-t border-slate-200 flex flex-wrap items-center gap-2.5 font-mono text-[11px]">
+        <span class="text-slate-600 font-sans font-bold mr-2">Simulate Safety Scenarios:</span>
+        <button id="btn-sim-normal" class="px-3.5 py-1.5 rounded-md border border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700 font-bold shadow-2xs transition cursor-pointer">
+          1. NOMINAL STATE (CODE GREEN)
+        </button>
+        <button id="btn-sim-warn" class="px-3.5 py-1.5 rounded-md border border-amber-500 bg-amber-500 text-slate-950 hover:bg-amber-600 font-bold shadow-2xs transition cursor-pointer">
+          2. WARNING STATE (CODE AMBER)
+        </button>
+        <button id="btn-sim-danger" class="px-3.5 py-1.5 rounded-md border border-rose-600 bg-rose-600 text-white hover:bg-rose-700 font-bold shadow-2xs transition cursor-pointer">
+          3. CRITICAL GAS LEAK (CODE RED)
+        </button>
+      </div>
+    </details>
+
+    <!-- Gas Spectrum Reference & Standard Limits Guide (Normal vs Sensor Data vs Hazard) -->
+    <details class="p-4 rounded-lg card-shell border border-slate-300 shadow-sm text-xs">
+      <summary class="cursor-pointer font-black text-slate-800 hover:text-slate-950 transition flex items-center justify-between">
+        <span><i class="fa-solid fa-flask-vial mr-2 text-sky-700"></i> GAS SPECTRUM GUIDE: BASELINE VS LIVE SENSOR DATA VS HAZARD LIMITS (CLICK TO EXPAND)</span>
+        <span class="text-[10px] font-mono font-bold text-slate-500 uppercase bg-slate-100 px-2 py-0.5 rounded border border-slate-200">OSHA / WHO / ASHRAE Standards</span>
+      </summary>
+      <div class="mt-3.5 pt-3.5 border-t border-slate-200 overflow-x-auto">
+        <table class="w-full text-left font-mono text-[11px]">
+          <thead class="bg-slate-100 text-slate-800 border-b border-slate-300 text-[10px] font-black uppercase tracking-wider">
+            <tr>
+              <th class="py-3 px-3">Target Gas Compound</th>
+              <th class="py-3 px-3">Detecting Sensor</th>
+              <th class="py-3 px-3">Clean Air Normal Baseline</th>
+              <th class="py-3 px-3">Your Live Sensor Reading</th>
+              <th class="py-3 px-3">Warning / Caution Limit</th>
+              <th class="py-3 px-3">Critical Hazard Limit</th>
+              <th class="py-3 px-3">Safety & Health Impact</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200 text-slate-800">
+            <tr>
+              <td class="py-3 px-3 font-black text-slate-900">CO₂ (Carbon Dioxide)</td>
+              <td class="py-3 px-3 font-bold text-sky-800">MQ-135</td>
+              <td class="py-3 px-3 text-emerald-800 font-bold">400 – 600 PPM</td>
+              <td class="py-3 px-3 font-black text-slate-900" id="table-val-co2">-- PPM</td>
+              <td class="py-3 px-3 text-amber-700 font-bold">&gt; 1,000 PPM</td>
+              <td class="py-3 px-3 text-rose-700 font-black">&gt; 2,500 – 5,000 PPM</td>
+              <td class="py-3 px-3 text-slate-600 font-sans font-medium">Drowsiness, reduced cognitive performance, ventilation alert</td>
+            </tr>
+            <tr>
+              <td class="py-3 px-3 font-black text-slate-900">NH₃ (Ammonia Vapor)</td>
+              <td class="py-3 px-3 font-bold text-sky-800">MQ-135</td>
+              <td class="py-3 px-3 text-emerald-800 font-bold">&lt; 1.0 PPM</td>
+              <td class="py-3 px-3 font-black text-slate-900" id="table-val-nh3">-- PPM</td>
+              <td class="py-3 px-3 text-amber-700 font-bold">&gt; 25.0 PPM</td>
+              <td class="py-3 px-3 text-rose-700 font-black">&gt; 50.0 PPM</td>
+              <td class="py-3 px-3 text-slate-600 font-sans font-medium">Respiratory tract irritation, eye burning, industrial toxic risk</td>
+            </tr>
+            <tr>
+              <td class="py-3 px-3 font-black text-slate-900">CO (Carbon Monoxide)</td>
+              <td class="py-3 px-3 font-bold text-rose-800">MQ-9</td>
+              <td class="py-3 px-3 text-emerald-800 font-bold">0.5 – 5.0 PPM</td>
+              <td class="py-3 px-3 font-black text-slate-900" id="table-val-co">-- PPM</td>
+              <td class="py-3 px-3 text-amber-700 font-bold">&gt; 25.0 PPM</td>
+              <td class="py-3 px-3 text-rose-700 font-black">&gt; 70.0 – 100 PPM</td>
+              <td class="py-3 px-3 text-slate-600 font-sans font-medium">Lethal silent poison, binds hemoglobin, severe hypoxia</td>
+            </tr>
+            <tr>
+              <td class="py-3 px-3 font-black text-slate-900">CH₄ / LPG (Combustible Fuel)</td>
+              <td class="py-3 px-3 font-bold text-rose-800">MQ-9</td>
+              <td class="py-3 px-3 text-emerald-800 font-bold">&lt; 200 PPM</td>
+              <td class="py-3 px-3 font-black text-slate-900" id="table-val-combustible">-- PPM</td>
+              <td class="py-3 px-3 text-amber-700 font-bold">&gt; 1,000 PPM</td>
+              <td class="py-3 px-3 text-rose-700 font-black">&gt; 5,000 PPM (10% LEL)</td>
+              <td class="py-3 px-3 text-slate-600 font-sans font-medium">Fire, deflagration, explosive fuel accumulation risk</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </details>
+
+  </main>
+
+  <!-- Core JavaScript Engine -->
+  <script>
+    // ========================================================================
+    // 1. ENDPOINTS & CONFIGURATION
+    // ========================================================================
+    const SUPABASE_URL  = 'https://zamvuyyqfwehxlnijeat.supabase.co';
+    const SUPABASE_KEY  = 'sb_publishable_4YDEh6TVbN9LtMtdz8QsHw_VuIT3Bpt';
+    const MQTT_HOST     = 'broker.hivemq.com';
+    const MQTT_PORT     = 8884;
+    const MQTT_PATH     = '/mqtt';
+    const MQTT_TOPIC    = 'airguard/telemetry';
+
+    const THRESHOLD_MQ135_WARN   = 1200;
+    const THRESHOLD_MQ135_DANGER = 2000;
+    const THRESHOLD_MQ9_WARN     = 1000;
+    const THRESHOLD_MQ9_DANGER   = 1600;
+
+    let packetCount = 0;
+    let cachedRows = [];
+    let audioContext = null;
+    let audioMuted = false;
+
+    // Range tracking
+    let stats = {
+      aqi: { min: Infinity, max: -Infinity },
+      cogas: { min: Infinity, max: -Infinity },
+      dust: { min: Infinity, max: -Infinity }
+    };
+
+    // Initialize System Clock immediately
+    function updateClock() {
+      const now = new Date();
+      document.getElementById('system-clock').innerText = now.toTimeString().split(' ')[0] + ' UTC';
+    }
+    updateClock();
+    setInterval(updateClock, 1000);
+
+    // Audio Alert Siren
+    function triggerAudioAlert() {
+      if (audioMuted) return;
+      try {
+        if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioContext.state === 'suspended') audioContext.resume();
+        const osc = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(800, audioContext.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(400, audioContext.currentTime + 0.25);
+        gain.gain.setValueAtTime(0.12, audioContext.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.25);
+        osc.connect(gain);
+        gain.connect(audioContext.destination);
+        osc.start();
+        osc.stop(audioContext.currentTime + 0.25);
+      } catch (e) {
+        console.warn("Audio Context awaiting user click:", e);
+      }
+    }
+
+    document.getElementById('btn-audio').addEventListener('click', () => {
+      audioMuted = !audioMuted;
+      const icon = document.getElementById('audio-icon');
+      if (audioMuted) {
+        icon.className = 'fa-solid fa-volume-xmark text-rose-500 w-4 text-center';
+      } else {
+        icon.className = 'fa-solid fa-volume-high text-slate-600 w-4 text-center';
+      }
+    });
+
+    // Browser Notification & Floating Toast Engine
+    let lastNotificationTime = 0;
+    const NOTIFICATION_COOLDOWN = 30000; // 30s cooldown between desktop popups
+
+    const btnNotify = document.getElementById('btn-notify');
+    const notifyIcon = document.getElementById('notify-icon');
+
+    function updateNotifyButton() {
+      if (!('Notification' in window)) {
+        if (btnNotify) btnNotify.style.display = 'none';
+        return;
+      }
+      if (Notification.permission === 'granted') {
+        notifyIcon.className = 'fa-solid fa-bell text-emerald-600 text-xs w-4 text-center';
+        btnNotify.title = 'Desktop Notifications Enabled';
+      } else if (Notification.permission === 'denied') {
+        notifyIcon.className = 'fa-solid fa-bell-slash text-rose-500 text-xs w-4 text-center';
+        btnNotify.title = 'Desktop Notifications Blocked in Browser';
+      } else {
+        notifyIcon.className = 'fa-regular fa-bell text-slate-500 text-xs w-4 text-center';
+        btnNotify.title = 'Click to Enable Desktop Notifications';
+      }
+    }
+
+    if (btnNotify) {
+      updateNotifyButton();
+      btnNotify.addEventListener('click', async () => {
+        if ('Notification' in window) {
+          const perm = await Notification.requestPermission();
+          updateNotifyButton();
+          if (perm === 'granted') {
+            showToastAlert('Notifications Enabled', 'You will receive instant alerts when hazardous gas or smoke is detected.', 'bg-emerald-600 border-emerald-700');
+            try {
+              new Notification('AirGuard IoT: Notifications Enabled', {
+                body: 'Active monitoring armed. You will receive alerts when thresholds are exceeded.',
+                icon: 'https://cdn-icons-png.flaticon.com/512/564/564619.png'
+              });
+            } catch (e) {}
+          }
+        }
+      });
+    }
+
+    function sendDesktopNotification(title, body) {
+      const now = Date.now();
+      showToastAlert(title, body, 'bg-rose-600 border-rose-700 animate-bounce');
+      
+      if ('Notification' in window && Notification.permission === 'granted') {
+        if (now - lastNotificationTime >= NOTIFICATION_COOLDOWN) {
+          lastNotificationTime = now;
+          try {
+            new Notification(title, {
+              body: body,
+              icon: 'https://cdn-icons-png.flaticon.com/512/564/564619.png',
+              tag: 'airguard-hazard-alert'
+            });
+          } catch (e) {
+            console.warn("Notification error:", e);
+          }
+        }
+      }
+    }
+
+    function showToastAlert(title, body, colorClass = 'bg-rose-600 border-rose-700') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+      const toast = document.createElement('div');
+      toast.className = `pointer-events-auto text-white p-3.5 rounded-lg shadow-2xl border flex items-start space-x-3 transition-all duration-300 transform translate-x-0 ${colorClass}`;
+      toast.innerHTML = `
+        <div class="mt-0.5"><i class="fa-solid fa-triangle-exclamation text-base"></i></div>
+        <div class="flex-1 text-xs">
+          <div class="font-bold tracking-tight uppercase">${title}</div>
+          <div class="mt-0.5 opacity-90 leading-relaxed">${body}</div>
+        </div>
+        <button class="opacity-70 hover:opacity-100 text-sm font-bold ml-2" onclick="this.parentElement.remove()">✕</button>
+      `;
+      container.appendChild(toast);
+      setTimeout(() => {
+        if (toast.parentElement) toast.remove();
+      }, 7000);
+    }
+
+    // ========================================================================
+    // Live Cloud Ambient Weather Ingestion (Open-Meteo API - No Key Required)
+    // ========================================================================
+    let liveWeather = { 
+      temp: 24.0, 
+      hum: 55.0, 
+      apparent: 24.5,
+      windSpeed: 5.0,
+      windDir: 180,
+      pressure: 1012,
+      weatherCode: 0,
+      isDay: 1,
+      condition: 'Clear Sky',
+      loaded: false 
+    };
+
+    function decodeWmoCode(code, isDay = 1) {
+      const c = Number(code);
+      if (c === 0) return { desc: isDay ? 'Clear Sky' : 'Clear Night', icon: isDay ? '☀️' : '🌙', fa: isDay ? 'fa-sun text-amber-500' : 'fa-moon text-indigo-400' };
+      if (c === 1) return { desc: 'Mainly Clear', icon: isDay ? '🌤️' : '☁️', fa: 'fa-cloud-sun text-amber-400' };
+      if (c === 2) return { desc: 'Partly Cloudy', icon: '⛅', fa: 'fa-cloud-sun text-sky-400' };
+      if (c === 3) return { desc: 'Overcast', icon: '☁️', fa: 'fa-cloud text-slate-400' };
+      if (c === 45 || c === 48) return { desc: 'Fog / Haze', icon: '🌫️', fa: 'fa-smog text-slate-400' };
+      if (c >= 51 && c <= 55) return { desc: 'Drizzle', icon: '🌦️', fa: 'fa-cloud-rain text-sky-500' };
+      if (c >= 61 && c <= 65) return { desc: 'Rain', icon: '🌧️', fa: 'fa-cloud-showers-heavy text-sky-600' };
+      if (c >= 80 && c <= 82) return { desc: 'Rain Showers', icon: '🌦️', fa: 'fa-cloud-rain text-sky-600' };
+      if (c >= 95) return { desc: 'Thunderstorm', icon: '⛈️', fa: 'fa-bolt text-amber-500' };
+      return { desc: 'Moderate Clear', icon: '🌤️', fa: 'fa-cloud-sun text-amber-400' };
+    }
+
+    function decodeWindHeading(deg) {
+      const dirs = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+      const idx = Math.round(Number(deg) / 22.5) % 16;
+      return dirs[idx] || 'N';
+    }
+
+    async function fetchInternetWeather() {
+      try {
+        // Dhaka coordinates (Default for UITS laboratory location)
+        const lat = 23.8103;
+        const lon = 90.4125;
+        const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,surface_pressure,wind_speed_10m,wind_direction_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FDhaka&forecast_days=3`;
+        
+        const res = await fetch(url);
+        if (!res.ok) return;
+        const json = await res.json();
+        if (json && json.current) {
+          liveWeather.temp = Number(json.current.temperature_2m);
+          liveWeather.hum = Number(json.current.relative_humidity_2m);
+          liveWeather.apparent = Number(json.current.apparent_temperature !== undefined ? json.current.apparent_temperature : liveWeather.temp);
+          liveWeather.windSpeed = Number(json.current.wind_speed_10m || 0);
+          liveWeather.windDir = Number(json.current.wind_direction_10m || 0);
+          liveWeather.pressure = Number(json.current.surface_pressure || 1013);
+          liveWeather.weatherCode = Number(json.current.weather_code || 0);
+          liveWeather.isDay = Number(json.current.is_day !== undefined ? json.current.is_day : 1);
+          liveWeather.loaded = true;
+
+          const wmo = decodeWmoCode(liveWeather.weatherCode, liveWeather.isDay);
+          liveWeather.condition = wmo.desc;
+          const dew = liveWeather.temp - ((100 - liveWeather.hum) / 5.0);
+          const windDirStr = decodeWindHeading(liveWeather.windDir);
+
+          // Update Top Card (Channel 3: Ambient Climate)
+          const badge = document.getElementById('climate-badge');
+          if (badge) {
+            badge.innerText = 'OPEN-METEO // LIVE CLOUD';
+            badge.className = 'font-mono text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200 px-1 py-0.5 rounded';
+          }
+
+          document.getElementById('val-temp').innerText = liveWeather.temp.toFixed(1);
+          document.getElementById('val-hum').innerText = liveWeather.hum.toFixed(1);
+          document.getElementById('val-dew').innerText = dew.toFixed(1) + ' °C';
+
+          const ch3Icon = document.getElementById('ch3-weather-icon');
+          if (ch3Icon) ch3Icon.innerText = wmo.icon;
+          const ch3Cond = document.getElementById('ch3-weather-condition');
+          if (ch3Cond) ch3Cond.innerText = `Dhaka: ${wmo.desc}`;
+          const ch3Wind = document.getElementById('ch3-wind-pill');
+          if (ch3Wind) ch3Wind.innerText = `${liveWeather.windSpeed.toFixed(1)} km/h`;
+          const ch3Feels = document.getElementById('val-feels-like');
+          if (ch3Feels) ch3Feels.innerText = liveWeather.apparent.toFixed(1);
+
+          const ch3Disp = document.getElementById('ch3-dispersion-badge');
+          if (ch3Disp) {
+            if (liveWeather.windSpeed < 4.0) {
+              ch3Disp.innerText = 'Stagnant (Risk)';
+              ch3Disp.className = 'text-rose-600 font-medium';
+            } else if (liveWeather.windSpeed < 12.0) {
+              ch3Disp.innerText = 'Optimal Airflow';
+              ch3Disp.className = 'text-emerald-600 font-medium';
+            } else {
+              ch3Disp.innerText = 'High Dispersal';
+              ch3Disp.className = 'text-sky-600 font-medium';
+            }
+          }
+
+          // Update Meteorological Station Card
+          const wxIcon = document.getElementById('wx-current-icon');
+          if (wxIcon) wxIcon.innerText = wmo.icon;
+          const wxTemp = document.getElementById('wx-temp');
+          if (wxTemp) wxTemp.innerText = liveWeather.temp.toFixed(1);
+          const wxDesc = document.getElementById('wx-desc');
+          if (wxDesc) wxDesc.innerText = wmo.desc;
+          const wxFeels = document.getElementById('wx-feels');
+          if (wxFeels) wxFeels.innerText = liveWeather.apparent.toFixed(1);
+          const wxHum = document.getElementById('wx-hum');
+          if (wxHum) wxHum.innerText = liveWeather.hum.toFixed(1);
+          const wxDewLabel = document.getElementById('wx-dew-label');
+          if (wxDewLabel) wxDewLabel.innerText = `Dew Pt: ${dew.toFixed(1)}°C`;
+          const wxWind = document.getElementById('wx-wind');
+          if (wxWind) wxWind.innerText = liveWeather.windSpeed.toFixed(1);
+          const wxWindDir = document.getElementById('wx-wind-dir');
+          if (wxWindDir) wxWindDir.innerText = `Dir: ${windDirStr} (${liveWeather.windDir}°)`;
+          const wxPress = document.getElementById('wx-pressure');
+          if (wxPress) wxPress.innerText = Math.round(liveWeather.pressure);
+
+          const wxDispBadge = document.getElementById('wx-dispersion-badge');
+          const wxDispDesc = document.getElementById('wx-dispersion-desc');
+          if (wxDispBadge && wxDispDesc) {
+            if (liveWeather.windSpeed < 4.0) {
+              wxDispBadge.innerText = 'STAGNANT';
+              wxDispBadge.className = 'text-[10px] font-bold font-mono px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 truncate';
+              wxDispDesc.innerText = 'Pollutant accumulation high';
+            } else if (liveWeather.windSpeed < 12.0) {
+              wxDispBadge.innerText = 'MODERATE';
+              wxDispBadge.className = 'text-[10px] font-bold font-mono px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 truncate';
+              wxDispDesc.innerText = 'Ventilation: Steady & nominal';
+            } else {
+              wxDispBadge.innerText = 'HIGH AERATION';
+              wxDispBadge.className = 'text-[10px] font-bold font-mono px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200 truncate';
+              wxDispDesc.innerText = 'Rapid outdoor pollutant dilution';
+            }
+          }
+
+          const wxUpdated = document.getElementById('weather-last-updated');
+          if (wxUpdated) {
+            const timeStr = new Date().toLocaleTimeString();
+            wxUpdated.innerText = `Synced: ${timeStr}`;
+          }
+
+          // 3-Day Forecast Strip
+          if (json.daily && json.daily.time && json.daily.time.length >= 3) {
+            const dayNames = ['Today', 'Tomorrow', 'Day After'];
+            for (let i = 0; i < 3; i++) {
+              const dCode = json.daily.weather_code[i];
+              const dWmo = decodeWmoCode(dCode, 1);
+              const maxT = Math.round(json.daily.temperature_2m_max[i]);
+              const minT = Math.round(json.daily.temperature_2m_min[i]);
+              const rainProb = json.daily.precipitation_probability_max ? json.daily.precipitation_probability_max[i] : 0;
+
+              const dayEl = document.getElementById(`fc-day-${i}`);
+              if (dayEl) {
+                try {
+                  const dObj = new Date(json.daily.time[i]);
+                  const weekday = dObj.toLocaleDateString(undefined, { weekday: 'short' });
+                  dayEl.innerText = `${dayNames[i]} (${weekday})`;
+                } catch (_) {
+                  dayEl.innerText = dayNames[i];
+                }
+              }
+              const iconEl = document.getElementById(`fc-icon-${i}`);
+              if (iconEl) iconEl.innerText = dWmo.icon;
+              const maxEl = document.getElementById(`fc-max-${i}`);
+              if (maxEl) maxEl.innerText = `${maxT}°`;
+              const minEl = document.getElementById(`fc-min-${i}`);
+              if (minEl) minEl.innerText = `${minT}°`;
+              const rainEl = document.getElementById(`fc-rain-${i}`);
+              if (rainEl) rainEl.innerText = `${rainProb}%`;
+            }
+          }
+        }
+      } catch (err) {
+        console.warn("Weather sync notice:", err);
+      }
+    }
+
+    // ========================================================================
+    // 2. CHART.JS CONFIGURATION — VISIBLE OSCILLOSCOPE GRIDS EVEN WHEN EMPTY
+    // ========================================================================
+    
+    // Pre-seed 10 placeholder ticks so axes and guidelines render immediately
+    const initialTimeSlots = ['', '', '', '', '', '', '', '', '', ''];
+
+    // Chart 1: Air Quality & Gas
+    const ctxGas = document.getElementById('chart-gas').getContext('2d');
+    const chartGas = new Chart(ctxGas, {
+      type: 'line',
+      data: {
+        labels: [...initialTimeSlots],
+        datasets: [
+          {
+            label: 'MQ-135 AQI',
+            data: [],
+            borderColor: '#0284c7',
+            backgroundColor: 'rgba(2, 132, 199, 0.05)',
+            borderWidth: 2,
+            pointRadius: 2,
+            pointHoverRadius: 4,
+            tension: 0.25,
+            fill: true
+          },
+          {
+            label: 'MQ-9 Gas',
+            data: [],
+            borderColor: '#e11d48',
+            backgroundColor: 'rgba(225, 29, 72, 0.05)',
+            borderWidth: 2,
+            pointRadius: 2,
+            pointHoverRadius: 4,
+            tension: 0.25,
+            fill: true
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: {
+            grid: { color: '#f1f5f9' },
+            ticks: { color: '#94a3b8', font: { family: 'ui-monospace, monospace', size: 9 }, maxTicksLimit: 8 }
+          },
+          y: {
+            min: 0,
+            max: 2500,
+            grid: { color: '#f1f5f9' },
+            ticks: { stepSize: 500, color: '#94a3b8', font: { family: 'ui-monospace, monospace', size: 9 } }
+          }
+        }
+      }
+    });
+
+    // Chart 2: Dust & Temperature
+    const ctxDust = document.getElementById('chart-dust').getContext('2d');
+    const chartDust = new Chart(ctxDust, {
+      type: 'line',
+      data: {
+        labels: [...initialTimeSlots],
+        datasets: [
+          {
+            label: 'Dust',
+            data: [],
+            borderColor: '#d97706',
+            borderWidth: 2,
+            pointRadius: 2,
+            pointHoverRadius: 4,
+            yAxisID: 'y',
+            tension: 0.25
+          },
+          {
+            label: 'Temperature',
+            data: [],
+            borderColor: '#059669',
+            borderWidth: 2,
+            pointRadius: 2,
+            pointHoverRadius: 4,
+            yAxisID: 'y1',
+            tension: 0.25
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: {
+            grid: { color: '#f1f5f9' },
+            ticks: { color: '#94a3b8', font: { family: 'ui-monospace, monospace', size: 9 }, maxTicksLimit: 8 }
+          },
+          y: {
+            min: 0,
+            max: 200,
+            position: 'left',
+            grid: { color: '#f1f5f9' },
+            ticks: { stepSize: 50, color: '#d97706', font: { family: 'ui-monospace, monospace', size: 9 } }
+          },
+          y1: {
+            min: 0,
+            max: 60,
+            position: 'right',
+            grid: { drawOnChartArea: false },
+            ticks: { stepSize: 15, color: '#059669', font: { family: 'ui-monospace, monospace', size: 9 } }
+          }
+        }
+      }
+    });
+
+    // Interactive Auto-Zoom / Dynamic Scale Engine
+    let zoomGasEnabled = false;
+    let zoomDustEnabled = false;
+
+    const btnZoomGas = document.getElementById('btn-zoom-gas');
+    const labelZoomGas = document.getElementById('zoom-gas-label');
+    if (btnZoomGas) {
+      btnZoomGas.addEventListener('click', () => {
+        zoomGasEnabled = !zoomGasEnabled;
+        if (zoomGasEnabled) {
+          labelZoomGas.innerText = 'ZOOM: ON';
+          btnZoomGas.className = 'px-2 py-0.5 rounded border border-sky-400 bg-sky-50 text-sky-800 text-[10px] font-bold transition flex items-center shadow-sm';
+        } else {
+          labelZoomGas.innerText = 'ZOOM: OFF';
+          btnZoomGas.className = 'px-2 py-0.5 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 text-[10px] font-semibold transition flex items-center';
+          chartGas.options.scales.y.min = 0;
+          chartGas.options.scales.y.max = 2500;
+          chartGas.options.scales.y.ticks.stepSize = 500;
+        }
+        updateGasZoom();
+        chartGas.update();
+      });
+    }
+
+    const btnZoomDust = document.getElementById('btn-zoom-dust');
+    const labelZoomDust = document.getElementById('zoom-dust-label');
+    if (btnZoomDust) {
+      btnZoomDust.addEventListener('click', () => {
+        zoomDustEnabled = !zoomDustEnabled;
+        if (zoomDustEnabled) {
+          labelZoomDust.innerText = 'ZOOM: ON';
+          btnZoomDust.className = 'px-2 py-0.5 rounded border border-amber-400 bg-amber-50 text-amber-800 text-[10px] font-bold transition flex items-center shadow-sm';
+        } else {
+          labelZoomDust.innerText = 'ZOOM: OFF';
+          btnZoomDust.className = 'px-2 py-0.5 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 text-[10px] font-semibold transition flex items-center';
+          chartDust.options.scales.y.min = 0;
+          chartDust.options.scales.y.max = 200;
+          chartDust.options.scales.y.ticks.stepSize = 50;
+        }
+        updateDustZoom();
+        chartDust.update();
+      });
+    }
+
+    function updateGasZoom() {
+      if (!zoomGasEnabled) return;
+      const ptsAqi = chartGas.data.datasets[0].data;
+      const ptsGas = chartGas.data.datasets[1].data;
+      const all = [...ptsAqi, ...ptsGas].filter(v => typeof v === 'number' && !isNaN(v));
+      if (all.length > 0) {
+        const minV = Math.max(0, Math.min(...all) - 30);
+        const maxV = Math.max(...all) + 30;
+        chartGas.options.scales.y.min = Math.floor(minV / 20) * 20;
+        chartGas.options.scales.y.max = Math.ceil(maxV / 20) * 20;
+        chartGas.options.scales.y.ticks.stepSize = Math.max(10, Math.round((chartGas.options.scales.y.max - chartGas.options.scales.y.min) / 5));
+      }
+    }
+
+    function updateDustZoom() {
+      if (!zoomDustEnabled) return;
+      const ptsDust = chartDust.data.datasets[0].data.filter(v => typeof v === 'number' && !isNaN(v));
+      if (ptsDust.length > 0) {
+        const minV = Math.max(0, Math.min(...ptsDust) - 10);
+        const maxV = Math.max(...ptsDust) + 15;
+        chartDust.options.scales.y.min = Math.floor(minV / 5) * 5;
+        chartDust.options.scales.y.max = Math.ceil(maxV / 5) * 5;
+        chartDust.options.scales.y.ticks.stepSize = Math.max(5, Math.round((chartDust.options.scales.y.max - chartDust.options.scales.y.min) / 5));
+      }
+    }
+
+    // ========================================================================
+    // Time Horizon & Hourly Point-of-Day History Engine
+    // ========================================================================
+    let currentTimelineMode = 'live'; // 'live', 'hourly', '24h'
+    let liveCache = { labels: [], aqi: [], cogas: [], dust: [], temp: [] };
+
+    const btnModeLive = document.getElementById('btn-mode-live');
+    const btnModeHourly = document.getElementById('btn-mode-hourly');
+    const btnMode24h = document.getElementById('btn-mode-24h');
+    const timelineIndicator = document.getElementById('timeline-indicator');
+
+    function updateTimelineButtons(mode) {
+      currentTimelineMode = mode;
+      const activeClass = 'px-2.5 py-1 rounded font-semibold transition bg-slate-900 text-white shadow-sm';
+      const inactiveClass = 'px-2.5 py-1 rounded font-medium transition bg-slate-100 hover:bg-slate-200 text-slate-700';
+
+      if (btnModeLive) btnModeLive.className = mode === 'live' ? activeClass : inactiveClass;
+      if (btnModeHourly) btnModeHourly.className = mode === 'hourly' ? activeClass : inactiveClass;
+      if (btnMode24h) btnMode24h.className = mode === '24h' ? activeClass : inactiveClass;
+    }
+
+    if (btnModeLive) {
+      btnModeLive.addEventListener('click', () => {
+        updateTimelineButtons('live');
+        timelineIndicator.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span><span>MODE: REAL-TIME OSCILLOSCOPE (STREAMING)</span>';
+        
+        // Restore live cached traces
+        chartGas.data.labels = [...liveCache.labels];
+        chartGas.data.datasets[0].data = [...liveCache.aqi];
+        chartGas.data.datasets[1].data = [...liveCache.cogas];
+
+        chartDust.data.labels = [...liveCache.labels];
+        chartDust.data.datasets[0].data = [...liveCache.dust];
+        chartDust.data.datasets[1].data = [...liveCache.temp];
+
+        updateGasZoom();
+        updateDustZoom();
+        chartGas.update();
+        chartDust.update();
+      });
+    }
+
+    if (btnModeHourly) {
+      btnModeHourly.addEventListener('click', async () => {
+        updateTimelineButtons('hourly');
+        await loadHourlyBreakdown();
+      });
+    }
+
+    if (btnMode24h) {
+      btnMode24h.addEventListener('click', async () => {
+        updateTimelineButtons('24h');
+        await load24HourTimeline();
+      });
+    }
+
+    // Load Hourly Aggregated Breakdown (Hour by Hour across the Day)
+    async function loadHourlyBreakdown() {
+      timelineIndicator.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span><span>COMPUTING HOURLY DAY AVERAGES...</span>';
+      try {
+        const res = await fetch(`${SUPABASE_URL}/rest/v1/telemetry?order=created_at.desc&limit=500`, {
+          headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
+        });
+        const rows = await res.json();
+        if (!rows || rows.length === 0) {
+          timelineIndicator.innerHTML = '<span class="text-rose-500">NO DATABASE SAMPLES LOGGED YET</span>';
+          return;
+        }
+
+        const chrono = [...rows].reverse();
+        // Group by calendar day & hour: e.g. "01:00 AM", "02:00 AM", etc.
+        const hourlyBuckets = new Map();
+
+        chrono.forEach(r => {
+          const d = new Date(r.created_at);
+          // Format as "01:00 AM", "02:00 PM"
+          const hourLabel = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true }).replace(/:\d\d/, ':00');
+          if (!hourlyBuckets.has(hourLabel)) {
+            hourlyBuckets.set(hourLabel, { aqiSum: 0, cogasSum: 0, dustSum: 0, tempSum: 0, count: 0 });
+          }
+          const b = hourlyBuckets.get(hourLabel);
+          b.aqiSum += Number(r.aqi);
+          b.cogasSum += Number(r.co_gas);
+          b.dustSum += Number(r.dust);
+          b.tempSum += Number(r.temp);
+          b.count++;
+        });
+
+        const labels = [];
+        const aqiAverages = [];
+        const cogasAverages = [];
+        const dustAverages = [];
+        const tempAverages = [];
+
+        for (const [hour, b] of hourlyBuckets.entries()) {
+          labels.push(hour);
+          aqiAverages.push(Math.round(b.aqiSum / b.count));
+          cogasAverages.push(Math.round(b.cogasSum / b.count));
+          dustAverages.push(Number((b.dustSum / b.count).toFixed(1)));
+          tempAverages.push(Number((b.tempSum / b.count).toFixed(1)));
+        }
+
+        chartGas.data.labels = labels;
+        chartGas.data.datasets[0].data = aqiAverages;
+        chartGas.data.datasets[1].data = cogasAverages;
+
+        chartDust.data.labels = labels;
+        chartDust.data.datasets[0].data = dustAverages;
+        chartDust.data.datasets[1].data = tempAverages;
+
+        updateGasZoom();
+        updateDustZoom();
+        chartGas.update();
+        chartDust.update();
+
+        timelineIndicator.innerHTML = `<span class="w-2 h-2 rounded-full bg-sky-500"></span><span>HOURLY TIMELINE: ${labels.length} HOURLY SLOTS DISPLAYED</span>`;
+      } catch (err) {
+        console.warn("Hourly aggregation error:", err);
+        timelineIndicator.innerHTML = '<span class="text-rose-500">FAILED TO LOAD HOURLY DATA</span>';
+      }
+    }
+
+    // Load High-Resolution 24-Hour Continuous Timeline
+    async function load24HourTimeline() {
+      timelineIndicator.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span><span>FETCHING 24-HOUR DATABASE HISTORY...</span>';
+      try {
+        const res = await fetch(`${SUPABASE_URL}/rest/v1/telemetry?order=created_at.desc&limit=300`, {
+          headers: { 'apikey': SUPABASE_KEY, 'Authorization': `Bearer ${SUPABASE_KEY}` }
+        });
+        const rows = await res.json();
+        if (!rows || rows.length === 0) {
+          timelineIndicator.innerHTML = '<span class="text-rose-500">NO DATABASE SAMPLES LOGGED YET</span>';
+          return;
+        }
+
+        const chrono = [...rows].reverse();
+        const labels = [];
+        const aqiData = [];
+        const cogasData = [];
+        const dustData = [];
+        const tempData = [];
+
+        chrono.forEach(r => {
+          const d = new Date(r.created_at);
+          // Format as "01:25 AM" with full hour and minute precision
+          const timeLabel = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
+          labels.push(timeLabel);
+          aqiData.push(r.aqi);
+          cogasData.push(r.co_gas);
+          dustData.push(Number(r.dust));
+          tempData.push(Number(r.temp));
+        });
+
+        chartGas.data.labels = labels;
+        chartGas.data.datasets[0].data = aqiData;
+        chartGas.data.datasets[1].data = cogasData;
+
+        chartDust.data.labels = labels;
+        chartDust.data.datasets[0].data = dustData;
+        chartDust.data.datasets[1].data = tempData;
+
+        updateGasZoom();
+        updateDustZoom();
+        chartGas.update();
+        chartDust.update();
+
+        timelineIndicator.innerHTML = `<span class="w-2 h-2 rounded-full bg-sky-500"></span><span>24-HOUR CONTINUOUS: ${chrono.length} TIME POINTS (EARLIEST: ${labels[0]} TO LATEST: ${labels[labels.length-1]})</span>`;
+      } catch (err) {
+        console.warn("24-hour timeline error:", err);
+        timelineIndicator.innerHTML = '<span class="text-rose-500">FAILED TO LOAD 24-HOUR TIMELINE</span>';
+      }
+    }
+
+    let hasReceivedData = false;
+
+    function appendChartTrace(timestamp, aqi, cogas, dust, temp) {
+      if (!hasReceivedData) {
+        hasReceivedData = true;
+        chartGas.data.labels = [];
+        chartDust.data.labels = [];
+        document.getElementById('chart-gas-standby').style.opacity = '0';
+        document.getElementById('chart-dust-standby').style.opacity = '0';
+        setTimeout(() => {
+          document.getElementById('chart-gas-standby').style.display = 'none';
+          document.getElementById('chart-dust-standby').style.display = 'none';
+        }, 300);
+      }
+
+      // Always maintain the liveCache queue (up to 120 points)
+      const maxPts = 120;
+      if (liveCache.labels.length >= maxPts) {
+        liveCache.labels.shift();
+        liveCache.aqi.shift();
+        liveCache.cogas.shift();
+        liveCache.dust.shift();
+        liveCache.temp.shift();
+      }
+      liveCache.labels.push(timestamp);
+      liveCache.aqi.push(aqi);
+      liveCache.cogas.push(cogas);
+      liveCache.dust.push(dust);
+      liveCache.temp.push(temp);
+
+      // Only update chart elements directly if currently in LIVE stream mode
+      if (currentTimelineMode === 'live') {
+        if (chartGas.data.labels.length >= maxPts) {
+          chartGas.data.labels.shift();
+          chartGas.data.datasets[0].data.shift();
+          chartGas.data.datasets[1].data.shift();
+          chartDust.data.labels.shift();
+          chartDust.data.datasets[0].data.shift();
+          chartDust.data.datasets[1].data.shift();
+        }
+        chartGas.data.labels.push(timestamp);
+        chartGas.data.datasets[0].data.push(aqi);
+        chartGas.data.datasets[1].data.push(cogas);
+
+        chartDust.data.labels.push(timestamp);
+        chartDust.data.datasets[0].data.push(dust);
+        chartDust.data.datasets[1].data.push(temp);
+
+        updateGasZoom();
+        updateDustZoom();
+
+        chartGas.update();
+        chartDust.update();
+      }
+    }
+
+    // ========================================================================
+    // 3. TELEMETRY PROCESSING ENGINE
+    // ========================================================================
+    let lastMqttPacketTime = 0;
+    let lastTelemetryPacketTime = Date.now();
+    let isNodeOffline = false;
+
+    // Heartbeat Watchdog: Detects true hardware power cuts (> 25s without packets on either sink)
+    setInterval(() => {
+      const now = Date.now();
+      const elapsedOverall = now - lastTelemetryPacketTime;
+      const elapsedMqtt = lastMqttPacketTime > 0 ? now - lastMqttPacketTime : 999999;
+      const dot = document.getElementById('mqtt-dot');
+      const statusText = document.getElementById('mqtt-status');
+
+      if (elapsedOverall > 25000 && !isNodeOffline && packetCount > 0) {
+        isNodeOffline = true;
+        dot.className = 'w-2 h-2 rounded-full bg-amber-500 animate-pulse';
+        statusText.innerText = 'NO PACKET (POWER OFF / RECONNECTING)';
+      } else if (!isNodeOffline && packetCount > 0) {
+        if (elapsedMqtt <= 8000) {
+          dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+          statusText.innerText = 'LIVE (3s)';
+        } else if (elapsedOverall <= 25000) {
+          dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+          statusText.innerText = 'SYNCED (15s)';
+        }
+      }
+    }, 1000);
+
+    function processTelemetry(data, isLive = true, source = 'all') {
+      if (isLive) {
+        packetCount++;
+        lastTelemetryPacketTime = Date.now();
+        if (source === 'mqtt') {
+          lastMqttPacketTime = Date.now();
+        }
+        if (isNodeOffline) {
+          isNodeOffline = false;
+          showToastAlert('Hardware Reconnected!', 'Power restored to ESP32 / Mega. Telemetry stream auto-synced.', 'bg-emerald-600 border-emerald-700');
+        }
+        const dot = document.getElementById('mqtt-dot');
+        const statusText = document.getElementById('mqtt-status');
+        if (source === 'mqtt' || (Date.now() - lastMqttPacketTime <= 8000 && lastMqttPacketTime > 0)) {
+          dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+          statusText.innerText = 'LIVE (3s)';
+        } else {
+          dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+          statusText.innerText = 'SYNCED (15s)';
+        }
+        document.getElementById('packet-counter').innerText = packetCount;
+        document.getElementById('last-timestamp').innerText = new Date().toTimeString().split(' ')[0] + ' UTC';
+      }
+
+      // Numerical Displays & Real PPM Calculations
+      document.getElementById('val-aqi').innerText = data.aqi;
+      document.getElementById('val-cogas').innerText = data.co_gas;
+
+      // Realistic PPM Calculation from datasheet power laws
+      // MQ-9: Baseline 780 counts = ~3.5 PPM CO; Warning 1000 = ~35 PPM; Danger 1600 = ~100 PPM
+      const coRatio = Math.max(0.1, data.co_gas / 780.0);
+      const coPpm = Math.min(999.9, 3.5 * Math.pow(coRatio, 2.7));
+      const elCoPpm = document.getElementById('val-cogas-ppm');
+      if (elCoPpm) {
+        elCoPpm.innerText = coPpm.toFixed(1) + ' PPM CO';
+        elCoPpm.className = `text-xs font-bold font-mono px-1.5 py-0.5 rounded border ${data.co_gas >= THRESHOLD_MQ9_DANGER ? 'bg-rose-100 text-rose-800 border-rose-300' : data.co_gas >= THRESHOLD_MQ9_WARN ? 'bg-amber-100 text-amber-800 border-amber-300' : 'bg-emerald-50 text-emerald-800 border-emerald-200'}`;
+      }
+
+      // MQ-135: Baseline 700 counts = ~415 PPM CO2; Warning 1200 = ~1000 PPM; Danger 2000 = ~2200 PPM
+      const aqiRatio = Math.max(0.1, data.aqi / 700.0);
+      const aqiPpm = Math.min(5000.0, 415.0 * Math.pow(aqiRatio, 2.2));
+      const elAqiPpm = document.getElementById('val-aqi-ppm');
+      if (elAqiPpm) {
+        elAqiPpm.innerText = Math.round(aqiPpm) + ' PPM AQI';
+        elAqiPpm.className = `text-xs font-bold font-mono px-1.5 py-0.5 rounded border ${data.aqi >= THRESHOLD_MQ135_DANGER ? 'bg-rose-100 text-rose-800 border-rose-300' : data.aqi >= THRESHOLD_MQ135_WARN ? 'bg-amber-100 text-amber-800 border-amber-300' : 'bg-emerald-50 text-emerald-800 border-emerald-200'}`;
+      }
+
+      // Detailed Gas Breakdown Calculations (CO2 & NH3 for MQ-135, CO & Combustible for MQ-9)
+      const co2Calculated = Math.min(5000, Math.round(aqiPpm));
+      const nh3Calculated = Math.min(100.0, Number((0.65 * Math.pow(aqiRatio, 2.4)).toFixed(2)));
+      const combustibleCalculated = Math.min(10000, Math.round(150.0 * Math.pow(coRatio, 2.9)));
+
+      // Update MQ-135 Breakdown Displays (CO2 & NH3)
+      const elCo2 = document.getElementById('val-co2-ppm');
+      const elNh3 = document.getElementById('val-nh3-ppm');
+      const elTagCo2 = document.getElementById('tag-co2');
+      const elTagNh3 = document.getElementById('tag-nh3');
+
+      if (elCo2) elCo2.innerText = co2Calculated;
+      if (elNh3) elNh3.innerText = nh3Calculated.toFixed(2);
+      if (elTagCo2) {
+        elTagCo2.innerText = co2Calculated >= 2000 ? 'HAZARD (>2000)' : co2Calculated >= 1000 ? 'ELEVATED (>1000)' : '400–800 Normal';
+        elTagCo2.className = `text-[9px] font-semibold block truncate ${co2Calculated >= 2000 ? 'text-rose-600' : co2Calculated >= 1000 ? 'text-amber-600' : 'text-emerald-600'}`;
+      }
+      if (elTagNh3) {
+        elTagNh3.innerText = nh3Calculated >= 50 ? 'HAZARD (>50)' : nh3Calculated >= 25 ? 'WARNING (>25)' : '<1.0 Clean';
+        elTagNh3.className = `text-[9px] font-semibold block truncate ${nh3Calculated >= 50 ? 'text-rose-600' : nh3Calculated >= 25 ? 'text-amber-600' : 'text-emerald-600'}`;
+      }
+
+      // Update MQ-9 Breakdown Displays (CO & Combustible Fuel)
+      const elCoDetail = document.getElementById('val-co-ppm-detail');
+      const elCombustible = document.getElementById('val-combustible-ppm');
+      const elTagCo = document.getElementById('tag-co');
+      const elTagCombustible = document.getElementById('tag-combustible');
+
+      if (elCoDetail) elCoDetail.innerText = coPpm.toFixed(1);
+      if (elCombustible) elCombustible.innerText = combustibleCalculated;
+      if (elTagCo) {
+        elTagCo.innerText = coPpm >= 70 ? 'HAZARD (>70)' : coPpm >= 25 ? 'WARNING (>25)' : '<5.0 Safe';
+        elTagCo.className = `text-[9px] font-semibold block truncate ${coPpm >= 70 ? 'text-rose-600' : coPpm >= 25 ? 'text-amber-600' : 'text-emerald-600'}`;
+      }
+      if (elTagCombustible) {
+        elTagCombustible.innerText = combustibleCalculated >= 5000 ? 'EXPLOSIVE (>5000)' : combustibleCalculated >= 1000 ? 'WARNING (>1000)' : '<200 Trace';
+        elTagCombustible.className = `text-[9px] font-semibold block truncate ${combustibleCalculated >= 5000 ? 'text-rose-600' : combustibleCalculated >= 1000 ? 'text-amber-600' : 'text-emerald-600'}`;
+      }
+
+      // Update Standards Guide Table Values
+      const tblCo2 = document.getElementById('table-val-co2');
+      const tblNh3 = document.getElementById('table-val-nh3');
+      const tblCo = document.getElementById('table-val-co');
+      const tblCombustible = document.getElementById('table-val-combustible');
+
+      if (tblCo2) tblCo2.innerText = co2Calculated + ' PPM';
+      if (tblNh3) tblNh3.innerText = nh3Calculated.toFixed(2) + ' PPM';
+      if (tblCo) tblCo.innerText = coPpm.toFixed(1) + ' PPM';
+      if (tblCombustible) tblCombustible.innerText = combustibleCalculated + ' PPM';
+
+      document.getElementById('val-dust').innerText = data.dust.toFixed(1);
+      const tempVal = (data.temp === 25.0 && liveWeather.loaded) ? liveWeather.temp : data.temp;
+      const humVal  = (data.hum === 50.0 && liveWeather.loaded)  ? liveWeather.hum  : data.hum;
+
+      document.getElementById('val-temp').innerText = tempVal.toFixed(1);
+      document.getElementById('val-hum').innerText  = humVal.toFixed(1);
+
+      // Dew Point Calculation
+      const dew = tempVal - ((100 - humVal) / 5.0);
+      document.getElementById('val-dew').innerText = dew.toFixed(1) + ' °C';
+      const feelsEl = document.getElementById('val-feels-like');
+      if (feelsEl && liveWeather.loaded) feelsEl.innerText = liveWeather.apparent.toFixed(1);
+
+      // Range Statistics
+      stats.aqi.min = Math.min(stats.aqi.min, data.aqi);
+      stats.aqi.max = Math.max(stats.aqi.max, data.aqi);
+      document.getElementById('ch1-range').innerText = `${stats.aqi.min} / ${stats.aqi.max}`;
+
+      stats.cogas.min = Math.min(stats.cogas.min, data.co_gas);
+      stats.cogas.max = Math.max(stats.cogas.max, data.co_gas);
+      document.getElementById('ch2-range').innerText = `${stats.cogas.min} / ${stats.cogas.max}`;
+
+      stats.dust.min = Math.min(stats.dust.min, data.dust);
+      stats.dust.max = Math.max(stats.dust.max, data.dust);
+      document.getElementById('ch3-range').innerText = `${stats.dust.min.toFixed(0)} / ${stats.dust.max.toFixed(0)}`;
+
+      // Progress Bar Percentages
+      const aqiPct = Math.min((data.aqi / 2500) * 100, 100);
+      const cogasPct = Math.min((data.co_gas / 2000) * 100, 100);
+      const dustPct = Math.min((data.dust / 150) * 100, 100);
+
+      document.getElementById('bar-aqi').style.width = aqiPct + '%';
+      document.getElementById('bar-cogas').style.width = cogasPct + '%';
+      document.getElementById('bar-dust').style.width = dustPct + '%';
+
+      // Evaluate Safety State
+      const isDanger = (data.aqi >= THRESHOLD_MQ135_DANGER) || (data.co_gas >= THRESHOLD_MQ9_DANGER);
+      const isWarning = (!isDanger) && ((data.aqi >= THRESHOLD_MQ135_WARN) || (data.co_gas >= THRESHOLD_MQ9_WARN));
+
+      // Bar Colors
+      document.getElementById('bar-aqi').className = `bar-indicator h-full ${data.aqi >= THRESHOLD_MQ135_DANGER ? 'bg-rose-500' : data.aqi >= THRESHOLD_MQ135_WARN ? 'bg-amber-500' : 'bg-emerald-500'}`;
+      document.getElementById('bar-cogas').className = `bar-indicator h-full ${data.co_gas >= THRESHOLD_MQ9_DANGER ? 'bg-rose-500' : data.co_gas >= THRESHOLD_MQ9_WARN ? 'bg-amber-500' : 'bg-emerald-500'}`;
+      document.getElementById('bar-dust').className = `bar-indicator h-full ${data.dust >= 100 ? 'bg-rose-500' : data.dust >= 50 ? 'bg-amber-500' : 'bg-emerald-500'}`;
+
+      document.getElementById('ch1-status').innerText = data.aqi >= THRESHOLD_MQ135_DANGER ? 'HAZARD' : data.aqi >= THRESHOLD_MQ135_WARN ? 'CAUTION' : 'NORMAL';
+      document.getElementById('ch1-status').className = `font-bold uppercase ${data.aqi >= THRESHOLD_MQ135_DANGER ? 'text-rose-600' : data.aqi >= THRESHOLD_MQ135_WARN ? 'text-amber-600' : 'text-emerald-600'}`;
+
+      document.getElementById('ch2-status').innerText = data.co_gas >= THRESHOLD_MQ9_DANGER ? 'HAZARD' : data.co_gas >= THRESHOLD_MQ9_WARN ? 'CAUTION' : 'NORMAL';
+      document.getElementById('ch2-status').className = `font-bold uppercase ${data.co_gas >= THRESHOLD_MQ9_DANGER ? 'text-rose-600' : data.co_gas >= THRESHOLD_MQ9_WARN ? 'text-amber-600' : 'text-emerald-600'}`;
+
+      // Global Status Strip Management
+      const strip = document.getElementById('safety-strip');
+      const pill = document.getElementById('status-pill');
+      const sTitle = document.getElementById('safety-title');
+      const sDesc = document.getElementById('safety-desc');
+
+      if (isDanger) {
+        strip.className = 'p-3.5 rounded border border-rose-300 bg-rose-50 flex items-center justify-between transition-colors alarm-critical-active';
+        pill.className = 'w-2.5 h-2.5 rounded-full bg-rose-600 shrink-0';
+        sTitle.className = 'font-bold text-xs tracking-tight text-rose-800 uppercase';
+        sTitle.innerText = 'CRITICAL HAZARD: TOXIC SMOKE / COMBUSTIBLE GAS LEAK';
+        sDesc.className = 'text-xs text-rose-700 font-medium';
+        sDesc.innerText = 'Contaminants exceed life-safety threshold. Evacuate room and inspect ventilation immediately.';
+        triggerAudioAlert();
+        sendDesktopNotification('🚨 Critical Gas Hazard Detected!', `Hazard levels exceeded! MQ-9: ${data.co_gas} | MQ-135: ${data.aqi}. Please evacuate and ventilate.`);
+      } else if (isWarning) {
+        strip.className = 'p-3.5 rounded border border-amber-300 bg-amber-50 flex items-center justify-between transition-colors';
+        pill.className = 'w-2.5 h-2.5 rounded-full bg-amber-500 shrink-0';
+        sTitle.className = 'font-bold text-xs tracking-tight text-amber-800 uppercase';
+        sTitle.innerText = 'WARNING: ELEVATED AIR CONTAMINATION';
+        sDesc.className = 'text-xs text-amber-700';
+        sDesc.innerText = 'Air quality degradation or mild gas traces detected. Ensure laboratory ventilation.';
+      } else {
+        strip.className = 'hidden';
+        pill.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500 shrink-0';
+        sTitle.className = 'font-bold text-xs tracking-tight text-slate-900 uppercase';
+        sTitle.innerText = '';
+        sDesc.className = 'text-xs text-slate-600';
+        sDesc.innerText = '';
+      }
+    }
+
+    // ========================================================================
+    // 4. SUPABASE COLD-START INGESTION
+    // ========================================================================
+    let lastProcessedSupabaseId = 0;
+    let isStationOffline = false;
+
+    async function fetchSupabaseHistory() {
+      const dot = document.getElementById('supabase-dot');
+      const statusText = document.getElementById('supabase-status');
+      dot.className = 'w-2 h-2 rounded-full bg-amber-500 animate-pulse';
+      statusText.innerText = 'FETCHING';
+
+      try {
+        const response = await fetch(`${SUPABASE_URL}/rest/v1/telemetry?order=created_at.desc&limit=30`, {
+          headers: {
+            'apikey': SUPABASE_KEY,
+            'Authorization': `Bearer ${SUPABASE_KEY}`
+          }
+        });
+
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+
+        const data = await response.json();
+
+        if (data && data.length > 0) {
+          cachedRows = data;
+          lastProcessedSupabaseId = data[0].id;
+          dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+          statusText.innerText = `ONLINE (${data.length})`;
+
+          const chronological = [...data].reverse();
+          chartGas.data.labels = [];
+          chartGas.data.datasets[0].data = [];
+          chartGas.data.datasets[1].data = [];
+          chartDust.data.labels = [];
+          chartDust.data.datasets[0].data = [];
+          chartDust.data.datasets[1].data = [];
+
+          chronological.forEach(row => {
+            const timeStr = new Date(row.created_at).toISOString().substring(11, 19);
+            appendChartTrace(timeStr, row.aqi, row.co_gas, row.dust, row.temp);
+          });
+
+          processTelemetry(data[0], true);
+          renderTable(data);
+        } else {
+          dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+          statusText.innerText = 'ONLINE (0)';
+          document.getElementById('telemetry-table-body').innerHTML = `
+            <tr><td colspan="8" class="py-5 text-center text-slate-400 italic font-mono">Supabase table initialized. Waiting for scheduled ESP32 writes (15s cadence).</td></tr>
+          `;
+        }
+      } catch (err) {
+        console.warn("Supabase fetch fallback:", err);
+        dot.className = 'w-2 h-2 rounded-full bg-rose-500';
+        statusText.innerText = 'OFFLINE';
+      }
+    }
+
+    // High-Reliability Live Polling & Power-Cut Auto-Sync Watchdog (Every 3s)
+    async function pollSupabaseLive() {
+      try {
+        const res = await fetch(`${SUPABASE_URL}/rest/v1/telemetry?order=created_at.desc&limit=1`, {
+          headers: {
+            'apikey': SUPABASE_KEY,
+            'Authorization': `Bearer ${SUPABASE_KEY}`
+          }
+        });
+        if (!res.ok) return;
+        const rows = await res.json();
+        if (rows && rows.length > 0) {
+          const latest = rows[0];
+          const packetTime = new Date(latest.created_at).getTime();
+          const elapsedSec = (Date.now() - packetTime) / 1000;
+
+          const dot = document.getElementById('supabase-dot');
+          const statusText = document.getElementById('supabase-status');
+          const timelineInd = document.getElementById('timeline-indicator');
+
+          // Power Cut Detection: No new row written in over 45 seconds
+          if (elapsedSec > 45) {
+            if (!isStationOffline) {
+              isStationOffline = true;
+              if (dot) dot.className = 'w-2 h-2 rounded-full bg-rose-500 animate-pulse';
+              if (statusText) statusText.innerText = 'OFFLINE (POWER CUT)';
+              if (timelineInd) {
+                timelineInd.className = 'flex items-center space-x-1.5 px-2.5 py-1 rounded bg-rose-50 text-rose-800 border border-rose-300 font-bold';
+                timelineInd.innerHTML = '<span class="w-2 h-2 rounded-full bg-rose-500 animate-ping"></span><span>HARDWARE OFFLINE // POWER CUT</span>';
+              }
+              showToastAlert('Hardware Power Cut Detected', 'ESP32-S3 stopped sending telemetry. Automatic sync armed when power returns.', 'bg-rose-600 border-rose-700');
+            }
+          } else {
+            if (isStationOffline) {
+              isStationOffline = false;
+              if (dot) dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+              if (statusText) statusText.innerText = 'ONLINE (SYNCED)';
+              if (timelineInd) {
+                timelineInd.className = 'flex items-center space-x-1.5 px-2.5 py-1 rounded bg-emerald-50 text-emerald-800 border border-emerald-300 font-bold';
+                timelineInd.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span><span>MODE: REAL-TIME (AUTO-SYNCED)</span>';
+              }
+              showToastAlert('Station Reconnected!', 'ESP32-S3 power restored! Telemetry auto-synced successfully.', 'bg-emerald-600 border-emerald-700');
+            }
+          }
+
+          // If a new telemetry row arrived from the hardware:
+          if (latest.id > lastProcessedSupabaseId) {
+            lastProcessedSupabaseId = latest.id;
+            processTelemetry(latest, true, 'supabase');
+
+            const timeStr = new Date(latest.created_at).toISOString().substring(11, 19);
+            const chartTemp = (latest.temp === 25.0 && liveWeather.loaded) ? liveWeather.temp : latest.temp;
+            appendChartTrace(timeStr, latest.aqi, latest.co_gas, latest.dust, chartTemp);
+
+            // Dynamically update the ledger audit table
+            if (cachedRows.length > 0 && cachedRows[0].id !== latest.id) {
+              cachedRows.unshift(latest);
+              if (cachedRows.length > 50) cachedRows.pop();
+              renderTable(cachedRows);
+            }
+          }
+        }
+      } catch (err) {
+        console.warn("Live poller notice:", err);
+      }
+    }
+
+    function renderTable(rows) {
+      const tbody = document.getElementById('telemetry-table-body');
+      tbody.innerHTML = '';
+      rows.forEach((r, idx) => {
+        const isHazard = (r.aqi >= THRESHOLD_MQ135_DANGER) || (r.co_gas >= THRESHOLD_MQ9_DANGER);
+        const tr = document.createElement('tr');
+        tr.className = 'hover:bg-slate-50 transition-colors';
+        tr.innerHTML = `
+          <td class="py-2 px-4 text-slate-400">#${r.id || (rows.length - idx)}</td>
+          <td class="py-2 px-4 text-slate-600">${new Date(r.created_at).toISOString().replace('T', ' ').substring(0, 19)}</td>
+          <td class="py-2 px-4 font-semibold ${r.aqi >= THRESHOLD_MQ135_DANGER ? 'text-rose-600' : 'text-slate-900'}">${r.aqi}</td>
+          <td class="py-2 px-4 font-semibold ${r.co_gas >= THRESHOLD_MQ9_DANGER ? 'text-rose-600' : 'text-slate-900'}">${r.co_gas}</td>
+          <td class="py-2 px-4 font-semibold text-amber-600">${Number(r.dust).toFixed(1)}</td>
+          <td class="py-2 px-4 text-slate-800">${Number(r.temp).toFixed(1)}°C</td>
+          <td class="py-2 px-4 text-slate-800">${Number(r.hum).toFixed(1)}%</td>
+          <td class="py-2 px-4 text-right">
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${isHazard ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}">
+              ${isHazard ? 'CRITICAL' : 'NOMINAL'}
+            </span>
+          </td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    // ========================================================================
+    // 5. MQTT HOT-PATH WEBSOCKET CLIENT
+    // ========================================================================
+    function initializeMQTT() {
+      const clientId = 'AirGuard-Web-' + Math.random().toString(16).substring(2, 8);
+      const client = new Paho.MQTT.Client(MQTT_HOST, MQTT_PORT, MQTT_PATH, clientId);
+
+      client.onConnectionLost = () => {
+        document.getElementById('mqtt-dot').className = 'w-2 h-2 rounded-full bg-rose-500';
+        document.getElementById('mqtt-status').innerText = 'OFFLINE';
+        setTimeout(initializeMQTT, 3000);
+      };
+
+      client.onMessageArrived = (msg) => {
+        try {
+          const payload = JSON.parse(msg.payloadString);
+          const timeStr = new Date().toISOString().substring(11, 19);
+          processTelemetry(payload, true, 'mqtt');
+          const chartTemp = (payload.temp === 25.0 && liveWeather.loaded) ? liveWeather.temp : payload.temp;
+          appendChartTrace(timeStr, payload.aqi, payload.co_gas, payload.dust, chartTemp);
+        } catch (err) {
+          console.error("MQTT parsing error:", err);
+        }
+      };
+
+      client.connect({
+        useSSL: true,
+        timeout: 5,
+        onSuccess: () => {
+          document.getElementById('mqtt-dot').className = 'w-2 h-2 rounded-full bg-emerald-500';
+          document.getElementById('mqtt-status').innerText = 'LIVE (3s)';
+          client.subscribe(MQTT_TOPIC);
+        },
+        onFailure: () => {
+          document.getElementById('mqtt-dot').className = 'w-2 h-2 rounded-full bg-amber-500 animate-pulse';
+          document.getElementById('mqtt-status').innerText = 'RETRYING';
+          setTimeout(initializeMQTT, 5000);
+        }
+      });
+    }
+
+    // ========================================================================
+    // 6. CSV & JSON EXPORT UTILITIES
+    // ========================================================================
+    document.getElementById('btn-export-csv').addEventListener('click', () => {
+      if (cachedRows.length === 0) return alert("No telemetry loaded to export.");
+      const headers = ['id', 'created_at', 'temp_c', 'hum_pct', 'aqi_mq135', 'cogas_mq9', 'dust_ug_m3'];
+      const csvRows = [headers.join(',')];
+      cachedRows.forEach(r => csvRows.push([r.id, `"${r.created_at}"`, r.temp, r.hum, r.aqi, r.co_gas, r.dust].join(',')));
+      const blob = new Blob([csvRows.join('\n')], { type: 'text/csv' });
+      const a = document.createElement('a');
+      a.href = window.URL.createObjectURL(blob);
+      a.download = `AirGuard_Telemetry_${new Date().toISOString().substring(0, 10)}.csv`;
+      a.click();
+    });
+
+    document.getElementById('btn-export-json').addEventListener('click', () => {
+      if (cachedRows.length === 0) return alert("No telemetry loaded to export.");
+      const blob = new Blob([JSON.stringify(cachedRows, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = window.URL.createObjectURL(blob);
+      a.download = `AirGuard_Telemetry_${new Date().toISOString().substring(0, 10)}.json`;
+      a.click();
+    });
+
+    // 1-Click Official Academic Inspection PDF Generator
+    const btnExportPdf = document.getElementById('btn-export-pdf');
+    if (btnExportPdf) {
+      btnExportPdf.addEventListener('click', () => {
+        generateLabReportPDF();
+      });
+    }
+
+    function generateLabReportPDF() {
+      const aqiVal = document.getElementById('val-aqi').innerText;
+      const cogasVal = document.getElementById('val-cogas').innerText;
+      const aqiPpmVal = document.getElementById('val-aqi-ppm') ? document.getElementById('val-aqi-ppm').innerText : 'N/A';
+      const cogasPpmVal = document.getElementById('val-cogas-ppm') ? document.getElementById('val-cogas-ppm').innerText : 'N/A';
+      const tempVal = document.getElementById('val-temp').innerText;
+      const humVal = document.getElementById('val-hum').innerText;
+      const weatherDesc = document.getElementById('wx-desc') ? document.getElementById('wx-desc').innerText : 'Clear Sky';
+      const dustVal = document.getElementById('val-dust').innerText;
+      const packets = document.getElementById('packet-counter').innerText;
+      const nowStr = new Date().toLocaleString();
+
+      const isHazard = (Number(aqiVal) >= 2000) || (Number(cogasVal) >= 1600);
+      const isWarn = (!isHazard) && ((Number(aqiVal) >= 1200) || (Number(cogasVal) >= 1000));
+      const verdict = isHazard ? 'CRITICAL HAZARD - ACTION REQUIRED' : isWarn ? 'WARNING - ELEVATED EXPOSURE' : 'COMPLIANT - NOMINAL SAFETY (PASSED)';
+      const verdictColor = isHazard ? '#dc2626' : isWarn ? '#d97706' : '#16a34a';
+
+      const win = window.open('', '_blank');
+      win.document.write(`
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <title>AirGuard IoT - Official Telemetry Inspection Certificate</title>
+          <style>
+            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; padding: 40px; color: #0f172a; line-height: 1.5; font-size: 13px; }
+            .header { text-align: center; border-bottom: 2px solid #0f172a; padding-bottom: 15px; margin-bottom: 20px; }
+            .logo-title { font-size: 18px; font-weight: 800; letter-spacing: -0.5px; margin: 0; }
+            .subtitle { font-size: 12px; color: #475569; margin: 4px 0 0 0; }
+            .meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 18px; font-size: 11px; }
+            .meta-box { background: #f8fafc; border: 1px solid #e2e8f0; padding: 10px 12px; border-radius: 6px; }
+            .table { width: 100%; border-collapse: collapse; margin-top: 10px; margin-bottom: 20px; font-size: 12px; }
+            .table th, .table td { border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; }
+            .table th { background: #f1f5f9; font-weight: 700; font-size: 10px; text-transform: uppercase; }
+            .verdict-box { border: 2px solid \${verdictColor}; background: \${isHazard ? '#fef2f2' : isWarn ? '#fffbeb' : '#f0fdf4'}; color: \${verdictColor}; padding: 12px; border-radius: 6px; font-weight: 800; text-align: center; font-size: 14px; margin-bottom: 20px; }
+            .signatures { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 40px; }
+            .sig-line { border-top: 1px solid #0f172a; padding-top: 6px; text-align: center; font-size: 11px; font-weight: 600; }
+            @media print {
+              body { padding: 0; }
+              .no-print { display: none; }
+            }
+          </style>
+        </head>
+        <body>
+          <div class="no-print" style="margin-bottom: 15px; text-align: right;">
+            <button onclick="window.print()" style="padding: 6px 14px; background: #0f172a; color: white; border: none; border-radius: 4px; font-weight: bold; cursor: pointer; font-size: 12px;">Print / Save as PDF</button>
+          </div>
+          <div class="header">
+            <h1 class="logo-title">UNIVERSITY OF INFORMATION TECHNOLOGY AND SCIENCES (UITS)</h1>
+            <p class="subtitle">Department of Computer Science & Engineering | CSE402 Internet of Things Lab</p>
+            <p style="margin-top: 6px; font-weight: bold; font-size: 13px; text-transform: uppercase;">AIRGUARD IOT — TELEMETRY & ATMOSPHERIC GAS SAFETY INSPECTION CERTIFICATE</p>
+          </div>
+
+          <div class="meta-grid">
+            <div class="meta-box">
+              <div><strong>Project:</strong> AirGuard IoT Environmental Safety Station</div>
+              <div><strong>Architecture:</strong> ESP32-S3 & Mega 2560 (Dual-Sink MQTT + Supabase)</div>
+              <div><strong>Generated At:</strong> \${nowStr}</div>
+              <div><strong>Telemetry Cycles Analyzed:</strong> \${packets} cycles</div>
+            </div>
+            <div class="meta-box">
+              <div><strong>Team Leader:</strong> MD. Fahad Rahman (ID: 0432320005101071)</div>
+              <div><strong>Team Members:</strong> Zannatul Nayem (1063), Shafayet Hossain Shafin (1088)</div>
+              <div><strong>Batch & Section:</strong> 54th Batch | Section 6B1</div>
+              <div><strong>Course Lecturer:</strong> S. M. Zafrul Islam, Dept. of CSE</div>
+            </div>
+          </div>
+
+          <div class="verdict-box">
+            SAFETY VERDICT: \${verdict}
+          </div>
+
+          <h3 style="margin-bottom: 6px; font-size: 11px; text-transform: uppercase; color: #334155;">1. Active Environmental Parameter Telemetry</h3>
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Target Sensor</th>
+                <th>Target Compound / Metric</th>
+                <th>Raw Instrument Value</th>
+                <th>Calculated PPM Concentration</th>
+                <th>Permissible Threshold</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>MQ-9 Sensor</strong></td>
+                <td>Carbon Monoxide (CO) & Combustible Gas</td>
+                <td>\${cogasVal} counts</td>
+                <td><strong>\${cogasPpmVal}</strong></td>
+                <td>&lt; 50 PPM (OSHA Standard)</td>
+                <td><strong style="color: \${Number(cogasVal) >= 1600 ? '#dc2626' : Number(cogasVal) >= 1000 ? '#d97706' : '#16a34a'};">\${Number(cogasVal) >= 1600 ? 'HAZARD' : Number(cogasVal) >= 1000 ? 'CAUTION' : 'NOMINAL'}</strong></td>
+              </tr>
+              <tr>
+                <td><strong>MQ-135 Sensor</strong></td>
+                <td>Air Pollution, NH₃, CO₂, Smoke Vapors</td>
+                <td>\${aqiVal} counts</td>
+                <td><strong>\${aqiPpmVal}</strong></td>
+                <td>&lt; 1000 PPM (ASHRAE Standard)</td>
+                <td><strong style="color: \${Number(aqiVal) >= 2000 ? '#dc2626' : Number(aqiVal) >= 1200 ? '#d97706' : '#16a34a'};">\${Number(aqiVal) >= 2000 ? 'HAZARD' : Number(aqiVal) >= 1200 ? 'CAUTION' : 'NOMINAL'}</strong></td>
+              </tr>
+              <tr>
+                <td><strong>Open-Meteo Microclimate</strong></td>
+                <td>Ambient Weather, Temp & Relative Humidity</td>
+                <td>Dhaka (UITS Station • \${weatherDesc})</td>
+                <td>\${tempVal}°C / \${humVal}% RH</td>
+                <td>20°C–27°C / 40%–60% RH</td>
+                <td><strong style="color: #16a34a;">SYNCHRONIZED</strong></td>
+              </tr>
+              <tr>
+                <td><strong>GP2Y1010 (Dust)</strong></td>
+                <td>Suspended Particulate Matter (PM2.5)</td>
+                <td>Reserved GPIO 4</td>
+                <td>\${dustVal} µg/m³</td>
+                <td>&lt; 15 µg/m³ (WHO Target)</td>
+                <td><strong style="color: #6366f1;">PHASE 2 FUTURE WORK</strong></td>
+              </tr>
+              <tr>
+                <td><strong>ME2-O2 (Oxygen)</strong></td>
+                <td>Electrochemical O₂ Concentration</td>
+                <td>Reserved GPIO 5</td>
+                <td><strong>20.9% Vol</strong></td>
+                <td>19.5%–23.5% (OSHA Standard)</td>
+                <td><strong style="color: #6366f1;">PHASE 2 FUTURE WORK</strong></td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div class="signatures">
+            <div class="sig-line">
+              MD. Fahad Rahman<br>
+              <span style="font-size: 10px; color: #64748b; font-weight: normal;">Team Leader, AirGuard IoT Project Team</span>
+            </div>
+            <div class="sig-line">
+              S. M. Zafrul Islam<br>
+              <span style="font-size: 10px; color: #64748b; font-weight: normal;">Lecturer & Laboratory Examiner, Dept. of CSE, UITS</span>
+            </div>
+          </div>
+          <script>
+            window.onload = function() { window.print(); };
+          <\/script>
+        </body>
+        </html>
+      `);
+      win.document.close();
+    }
+
+    document.getElementById('btn-refresh').addEventListener('click', fetchSupabaseHistory);
+
+    // Lab Demo & Oral Defense Simulation Controls
+    document.getElementById('btn-sim-normal').addEventListener('click', () => {
+      processTelemetry({ temp: 24.5, hum: 55.0, aqi: 412, co_gas: 198, dust: 24.2 }, true);
+      const timeStr = new Date().toISOString().substring(11, 19);
+      appendChartTrace(timeStr, 412, 198, 24.2, 24.5);
+    });
+    document.getElementById('btn-sim-warn').addEventListener('click', () => {
+      processTelemetry({ temp: 28.2, hum: 68.0, aqi: 1350, co_gas: 1050, dust: 78.5 }, true);
+      const timeStr = new Date().toISOString().substring(11, 19);
+      appendChartTrace(timeStr, 1350, 1050, 78.5, 28.2);
+    });
+    document.getElementById('btn-sim-danger').addEventListener('click', () => {
+      processTelemetry({ temp: 31.0, hum: 75.0, aqi: 2350, co_gas: 1850, dust: 165.0 }, true);
+      const timeStr = new Date().toISOString().substring(11, 19);
+      appendChartTrace(timeStr, 2350, 1850, 165.0, 31.0);
+    });
+
+    // Boot Routine: Immediate or DOM ready
+    function startStation() {
+      fetchInternetWeather();
+      setInterval(fetchInternetWeather, 600000); // Sync cloud weather every 10 mins
+      fetchSupabaseHistory();
+      setInterval(pollSupabaseLive, 3000); // Continuous live fallback sync & power-cut watchdog
+      initializeMQTT();
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', startStation);
+    } else {
+      startStation();
+    }
+  </script>
+</body>
+</html>
